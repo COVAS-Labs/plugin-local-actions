@@ -7,8 +7,8 @@ from .codec import is_simple_schema
 
 
 DEFAULT_FREEZE = {
-    "head_law": {"cutoff": 0.50},
-    "call_law": {"signal": "sum_sem0_logprob", "family": "raw", "cutoff": -0.20},
+    "head_law": {"cutoff": 0.90},
+    "call_law": {"signal": "sum_sem0_logprob", "family": "raw", "t0_weight": 0.5, "cutoff": -0.20},
     "hint_policy": {"signal": "first_token_margin", "family": "raw", "cutoff": 0.2355632781982422},
 }
 FAMILIES = ("raw", "masked")
@@ -162,7 +162,10 @@ def signal_value(values, signal):
 def gate_value(values, policy):
     fit = policy.get("fit")
     if fit is None:
-        return signal_value(values, policy.get("signal", "sum_sem0_logprob"))
+        sig = policy.get("signal", "sum_sem0_logprob")
+        if sig == "sum_sem0_logprob" and "t0_weight" in policy:
+            return float(policy["t0_weight"]) * values["first_token_logprob"] + values["sum_sem_logprob"]
+        return signal_value(values, sig)
     vector = np.array([values[key] for key in FEATURES])
     return float(((vector - fit["center"]) / fit["scale"]) @ fit["weights"] + fit["intercept"])
 
@@ -248,8 +251,11 @@ def call_cutoff_fn(k, call_law, k_max=10.0):
 
 
 def call_policy_fn(k, call_law, k_max=10.0):
-    return {
+    policy = {
         "signal": call_law.get("signal", "min_name_arg_logprob"),
         "family": call_law.get("family", "raw"),
         "cutoff": call_cutoff_fn(k, call_law, k_max),
     }
+    if "t0_weight" in call_law:
+        policy["t0_weight"] = float(call_law["t0_weight"])
+    return policy

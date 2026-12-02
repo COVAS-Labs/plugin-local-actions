@@ -293,10 +293,11 @@ def test_semantic_span_tracker_and_gate_v2():
     def sample(raw_lp, raw_mg=5.0):
         return SimpleNamespace(raw_logprob=raw_lp, raw_margin=raw_mg, masked_logprob=raw_lp, masked_margin=raw_mg)
 
-    # 1. Flat small-K safety: k=2, 4, 6, 10, 20 all keep cutoff=-0.20 and head=0.50
+    # 1. Flat small-K safety: k=2, 4, 6, 10, 20 all keep cutoff=-0.20 and head=0.90
     for k in (2, 4, 6, 8, 10, 20):
-        assert head_cutoff_fn(k, DEFAULT_FREEZE["head_law"]) == pytest.approx(0.50)
+        assert head_cutoff_fn(k, DEFAULT_FREEZE["head_law"]) == pytest.approx(0.90)
         assert call_cutoff_fn(k, DEFAULT_FREEZE["call_law"]) == pytest.approx(-0.20)
+        assert call_policy_fn(k, DEFAULT_FREEZE["call_law"])["t0_weight"] == pytest.approx(0.50)
 
     # 2. Legacy freeze backward compatibility
     legacy_head = {"intercept": -1.5802976678013847, "slope": 1.52398868193288}
@@ -359,6 +360,14 @@ def test_semantic_span_tracker_and_gate_v2():
         samps.append(sample(sc))
         assert chk(p, samps) is None
 
-    # Weak Token 0 (-0.30 < -0.20) aborts immediately on token 0
+    # With t0_weight=0.5, moderate Token 0 (-0.371) + crisp name (-0.005) passes (-0.1905 >= -0.20)
+    gear_offered = {"landingGearToggle": {"type": "object", "properties": {}}}
+    chk_gear = abort_checker(gear_offered, gates)
+    g_samps = [sample(-0.371, 0.8)]
+    assert chk_gear(b"CALL", g_samps) is None
+    g_samps.append(sample(-0.005, 6.2))
+    assert chk_gear(b" landingGearToggle", g_samps) is None
+
+    # Weak Token 0 (-0.50 -> 0.5 * -0.50 = -0.25 < -0.20) still aborts immediately on token 0
     chk_bad = abort_checker(offered, gates)
-    assert chk_bad(b"CALL", [sample(-0.30, 0.9)]) == "tg_aborted"
+    assert chk_bad(b"CALL", [sample(-0.50, 0.45)]) == "tg_aborted"

@@ -1,36 +1,24 @@
 {
-  "version": "gate-v2-sem0",
+  "version": "gate-v2-sem0-stopgap",
   "model_sha256": "acd9d0a760499ffe95daa5832171a4304f2fc851ce7375846a73843b14c45646",
   "head_sha256": "fa87680776ddd39487fc198f65b962749a33e1cc5dcf67d729e0bde24271d3ae",
   "head_law": {
-    "cutoff": 0.5,
-    "calibration_recall": 1.0,
-    "calibration_fast_reject_rate": 0.6297,
+    "cutoff": 0.9,
+    "calibration_recall": 0.9953,
+    "calibration_fast_reject_rate": 0.6493,
     "calibration_sizes": ["4", "6", "8", "10", "12", "full"]
   },
   "call_law": {
     "signal": "sum_sem0_logprob",
     "family": "raw",
+    "t0_weight": 0.5,
     "cutoff": -0.2,
-    "joint_prob_floor": 0.8187307530779818,
-    "calibration_error_cap": 0.01,
-    "pooled_utility": 735.0,
-    "pooled_accepted": 815,
-    "pooled_wrong": 8,
-    "pooled_error_rate": 0.00972,
-    "per_size": {
-      "4": {"accepted": 108, "wrong": 0, "utility": 108.0},
-      "6": {"accepted": 126, "wrong": 0, "utility": 126.0},
-      "8": {"accepted": 136, "wrong": 1, "utility": 126.0},
-      "10": {"accepted": 138, "wrong": 3, "utility": 108.0},
-      "12": {"accepted": 148, "wrong": 1, "utility": 138.0},
-      "full": {"accepted": 159, "wrong": 3, "utility": 129.0}
-    }
+    "note": "Stopgap dampening of Token-0 fallback_weight=3 bias (0.5*t0_lp + sum_sem_lp >= -0.20, head >= 0.90) pending top2-dsl-v2 retrain."
   },
   "hint_policy": {
     "cutoff": 0.2355632781982422,
     "signal": "first_token_margin",
     "family": "raw"
   },
-  "created_at": "2026-12-02T11:33:00+00:00"
+  "created_at": "2026-12-02T12:40:00+00:00"
 }
