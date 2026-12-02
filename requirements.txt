@@ -1,3 +1,2 @@
-jsonschema>=4.23.0
 safetensors>=0.4.3
 tokenizers==0.20.3

@@ -31,7 +31,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "CMake install failed ($LASTEXITCODE)" }
 
     if ($env:SKIP_PIP -ne '1') {
-        & python -m pip install --upgrade --target ./deps -r requirements.txt
+        if (Test-Path -LiteralPath './deps') {
+            Remove-Item -LiteralPath './deps' -Recurse -Force
+        }
+        & python -m pip install --no-deps --upgrade --target ./deps -r requirements.txt
         if ($LASTEXITCODE -ne 0) { throw "pip install failed ($LASTEXITCODE)" }
     }
 

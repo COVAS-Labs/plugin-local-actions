@@ -2,9 +2,7 @@
 import json
 from functools import lru_cache
 
-from jsonschema import Draft202012Validator
-
-from .codec import atom, dump, is_simple_schema, schemas
+from .codec import atom, dump, is_simple_schema, is_valid_value, schemas
 
 
 def literal(value):
@@ -60,8 +58,7 @@ def scalar_values(schema):
         values = [None]
     else:
         return None
-    validator = Draft202012Validator(schema)
-    return tuple(sorted({dump(value) for value in values if validator.is_valid(value)}))
+    return tuple(sorted({dump(value) for value in values if is_valid_value(value, schema)}))
 
 
 class Compiler:
@@ -87,8 +84,7 @@ class Compiler:
             from math import ceil
             hi = min(hi, ceil(schema["exclusiveMaximum"]) - 1)
         if "multipleOf" in schema:
-            validator = Draft202012Validator(schema)
-            return self.rule(literal(str(n)) for n in range(lo, hi + 1) if validator.is_valid(n))
+            return self.rule(literal(str(n)) for n in range(lo, hi + 1) if is_valid_value(n, schema))
         return self.rule(integers(lo, hi))
 
     def large_repeat(self, symbol, minimum, maximum):
@@ -118,9 +114,8 @@ class Compiler:
         if schema.get("uniqueItems") and hi != 0:
             values = scalar_values(items)
             if values is None:
-                validator = Draft202012Validator(items)
                 values = tuple(str(i) for i in range(items["minimum"], items["maximum"] + 1)
-                               if validator.is_valid(i))
+                               if is_valid_value(i, items))
             # JSON Schema considers numerically equal numbers duplicates, independently of booleans.
             def identity(value):
                 parsed = json.loads(value)

@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -128,7 +129,7 @@ def test_device_and_model_settings(entrypoint, monkeypatch, tmp_path):
         "n_threads": max(1, (os.cpu_count() or 4) // 2),
         "n_ctx": 4096,
         "shortlist_limit": 10,
-        "k_max": 10,
+        "min_confidence": 0.82,
         "lookup_file": "lookup.json",
         "verbose": False,
         "fallback_response": REFUSAL,
@@ -299,11 +300,12 @@ def test_runtime_paths_and_vulkan_environment(entrypoint, monkeypatch, tmp_path,
     def load(**settings):
         assert os.getenv("GGML_VK_VISIBLE_DEVICES") == expected_devices
         assert settings["model_path"] == tmp_path / "model/alternate.gguf"
-        assert settings["head_path"] == tmp_path / "model/head.json"
+        assert "head_path" not in settings
         assert settings["lookup_path"] == tmp_path / lookup
         assert settings["encoder_dir"] == tmp_path / "model/potion-multi-128m"
         assert settings["freeze_path"] == tmp_path / "model/freeze.json"
         assert settings["native_dir"] == tmp_path / "native"
+        assert settings["min_confidence"] == pytest.approx(0.82)
         assert settings["device"] == device and settings["shortlist_limit"] == 0
         return Mock(predict=Mock(return_value=SimpleNamespace(
             kind="fallback", stage="test", prompt_tokens=0, output_tokens=0,
@@ -324,48 +326,37 @@ def test_inference_error_uses_host_error_type(model_and_router):
     assert failure.value.original_error is error
 
 
-def test_semantic_span_tracker_and_gate_v2():
+def test_semantic_span_tracker_and_confidence_gate():
+    import math
+
     sys.path.insert(0, str(PLUGIN_DIR))
     try:
         from router_runtime.head import (
-            DEFAULT_FREEZE,
+            DEFAULT_MIN_CONFIDENCE,
             SemanticSpanTracker,
             abort_checker,
-            call_cutoff_fn,
-            call_policy_fn,
-            features,
-            head_cutoff_fn,
+            call_confidence,
         )
     finally:
         sys.path.pop(0)
 
-    def sample(raw_lp, raw_mg=5.0):
-        return SimpleNamespace(raw_logprob=raw_lp, raw_margin=raw_mg, masked_logprob=raw_lp, masked_margin=raw_mg)
+    def sample(raw_lp):
+        return SimpleNamespace(raw_logprob=raw_lp, raw_margin=5.0, masked_logprob=raw_lp, masked_margin=5.0)
 
-    # 1. Flat small-K safety: k=2, 4, 6, 10, 20 all keep cutoff=-0.20 and head=0.90
-    for k in (2, 4, 6, 8, 10, 20):
-        assert head_cutoff_fn(k, DEFAULT_FREEZE["head_law"]) == pytest.approx(0.90)
-        assert call_cutoff_fn(k, DEFAULT_FREEZE["call_law"]) == pytest.approx(-0.20)
-        assert call_policy_fn(k, DEFAULT_FREEZE["call_law"])["t0_weight"] == pytest.approx(0.50)
+    assert DEFAULT_MIN_CONFIDENCE == pytest.approx(0.82)
 
-    # 2. Legacy freeze backward compatibility
-    legacy_head = {"intercept": -1.5802976678013847, "slope": 1.52398868193288}
-    legacy_call = {"alpha": 3.0, "c_norm": -5.821104637961656e-06}
-    assert head_cutoff_fn(10, legacy_head) == pytest.approx(0.8731, abs=1e-3)
-    assert call_cutoff_fn(10, legacy_call) == pytest.approx(-0.004244, abs=1e-5)
-
-    # 3. Syntax / argument-key tokens (` submenu`, `=`, ` tab`) are skipped; BPE-merged `=n` overlaps value
+    # 1. Syntax / argument-key tokens (` submenu`, `=`, ` tab`) are skipped; BPE-merged `=n` overlaps value
     pieces = [b"CALL", b" showUI", b" submenu", b"=", b"location", b" tab", b"=n", b"avigation"]
     scores = [-0.05, -0.001, -0.124, -0.004, -0.002, -0.08, -0.10, -0.001]
-    ev = features(0.998, "CALL showUI submenu=location tab=navigation", pieces, scores, 3.2)
-    # Only Token 0 (-0.05) + name (-0.001) + values (-0.002, -0.10, -0.001) count; keys & '=' skipped!
-    assert ev["sum_sem0_logprob"] == pytest.approx(-0.05 - 0.001 - 0.002 - 0.10 - 0.001)
+    conf = call_confidence(pieces, scores)
+    expected_lp = -0.05 - 0.001 - 0.002 - 0.10 - 0.001
+    assert conf == pytest.approx(math.exp(expected_lp))
+    assert conf >= DEFAULT_MIN_CONFIDENCE
 
-    # 4. Quoted keys & quoted values (e.g. `"hud mode"=combat`, `subsystem="Power Plant"`)
+    # 2. Quoted keys & quoted values (e.g. `"hud mode"=combat`, `subsystem="Power Plant"`)
     tracker = SemanticSpanTracker()
     hud_pieces = [b"CALL", b" Change_ship_HUD_mode", b' "', b"hud", b" mode", b'"', b"=", b"combat"]
-    hud_flags = [tracker.feed(p) for p in hud_pieces]
-    assert hud_flags == [
+    assert [tracker.feed(p) for p in hud_pieces] == [
         (True, False),   # CALL
         (False, True),   # Change_ship_HUD_mode (name)
         (False, False),  # ' "' (key start)
@@ -378,8 +369,7 @@ def test_semantic_span_tracker_and_gate_v2():
 
     tracker2 = SemanticSpanTracker()
     sub_pieces = [b"CALL", b" targetSubmodule", b" subsystem", b'="', b"Power", b" Plant", b'"']
-    sub_flags = [tracker2.feed(p) for p in sub_pieces]
-    assert sub_flags == [
+    assert [tracker2.feed(p) for p in sub_pieces] == [
         (True, False),   # CALL
         (False, True),   # name
         (False, False),  # key
@@ -389,34 +379,199 @@ def test_semantic_span_tracker_and_gate_v2():
         (False, True),   # '"' (closing quote of value)
     ]
 
-    # 5. Streaming abort_checker passes navigation panel (issues.md) and aborts early on weak token 0
-    offered = {
-        "showUI": {
-            "type": "object",
-            "properties": {
-                "tab": {"type": "string", "enum": ["navigation", "status"]},
-                "submenu": {"type": "string", "enum": ["location"]},
-            },
-        }
-    }
-    gates = {
-        "call": call_policy_fn(6, DEFAULT_FREEZE["call_law"]),
-        "hint": DEFAULT_FREEZE["hint_policy"],
-    }
-    chk = abort_checker(offered, gates)
+    # 3. Streaming abort_checker passes confident call, stops on Token-0 FALLBACK, and aborts low confidence
+    chk = abort_checker(DEFAULT_MIN_CONFIDENCE)
     samps = []
     for p, sc in zip(pieces, scores, strict=True):
         samps.append(sample(sc))
         assert chk(p, samps) is None
 
-    # With t0_weight=0.5, moderate Token 0 (-0.371) + crisp name (-0.005) passes (-0.1905 >= -0.20)
-    gear_offered = {"landingGearToggle": {"type": "object", "properties": {}}}
-    chk_gear = abort_checker(gear_offered, gates)
-    g_samps = [sample(-0.371, 0.8)]
-    assert chk_gear(b"CALL", g_samps) is None
-    g_samps.append(sample(-0.005, 6.2))
-    assert chk_gear(b" landingGearToggle", g_samps) is None
+    chk_fb = abort_checker(DEFAULT_MIN_CONFIDENCE)
+    assert chk_fb(b"FALLBACK", [sample(-0.01)]) == "token0_fallback"
 
-    # Weak Token 0 (-0.50 -> 0.5 * -0.50 = -0.25 < -0.20) still aborts immediately on token 0
-    chk_bad = abort_checker(offered, gates)
-    assert chk_bad(b"CALL", [sample(-0.50, 0.45)]) == "tg_aborted"
+    chk_low = abort_checker(DEFAULT_MIN_CONFIDENCE)
+    assert chk_low(b"CALL", [sample(-0.25)]) == "low_confidence"
+
+    # Lowering min_confidence to 0.75 accepts a call with Token-0 -0.25 (P=77.9%)
+    chk_relaxed = abort_checker(0.75)
+    assert chk_relaxed(b"CALL", [sample(-0.25)]) is None
+    assert chk_relaxed(b" landingGearToggle", [sample(-0.25), sample(-0.005)]) is None
+
+
+@pytest.fixture
+def router_modules(monkeypatch):
+    monkeypatch.syspath_prepend(str(PLUGIN_DIR))
+    from router_runtime import codec, grammar
+    return codec, grammar
+
+
+@pytest.mark.parametrize(("value", "schema", "valid"), [
+    (None, True, True),
+    (None, False, False),
+    (None, {"type": ["null", "string"]}, True),
+    (True, {"type": "integer"}, False),
+    (True, {"type": "number"}, False),
+    (1, {"type": "boolean"}, False),
+    (1.0, {"type": "integer"}, True),
+    (1.5, {"type": "integer"}, False),
+    (float("inf"), {"type": "number"}, False),
+    (float("nan"), {"type": "integer"}, False),
+    (True, {"enum": [1, False, "true"]}, False),
+    (1.0, {"enum": [True, 1, "1"]}, True),
+    (False, {"const": 0}, False),
+    ({"nested": [1.0, True]}, {"const": {"nested": [1, True]}}, True),
+    ({"nested": [1.0, False]}, {"const": {"nested": [1, 0]}}, False),
+    (2, {"minimum": 2, "maximum": 2}, True),
+    (1, {"minimum": 2}, False),
+    (3, {"maximum": 2}, False),
+    (2, {"exclusiveMinimum": 2}, False),
+    (2, {"exclusiveMaximum": 2}, False),
+    (2, {"exclusiveMinimum": 1.5, "exclusiveMaximum": 2.5}, True),
+    (0.3, {"multipleOf": 0.1}, True),
+    (-0.3, {"multipleOf": 0.2}, False),
+    (1e300, {"multipleOf": 0.1}, True),
+    (1, {"multipleOf": 0}, False),
+    (1, {"multipleOf": -1}, False),
+    (1, {"multipleOf": float("inf")}, False),
+    ("abc", {"minLength": 3, "maxLength": 3, "pattern": "b"}, True),
+    ("ab", {"minLength": 3}, False),
+    ("abc", {"maxLength": 2}, False),
+    ("abc", {"pattern": "^b"}, False),
+    ([1, 1.0], {"uniqueItems": True}, False),
+    ([1, True], {"uniqueItems": True}, True),
+    ([{"x": [1]}, {"x": [1.0]}], {"uniqueItems": True}, False),
+    ([], {"minItems": 1}, False),
+    ([1, 2], {"maxItems": 1}, False),
+    ([], {"items": False}, True),
+    ([1], {"items": False}, False),
+    ([True], {"items": {"type": "integer"}}, False),
+    ({}, {"minProperties": 1}, False),
+    ({"x": 1, "y": 2}, {"maxProperties": 1}, False),
+    ({}, {"required": ["x"]}, False),
+    ({"x": 1}, {"properties": {"x": True}, "additionalProperties": False}, True),
+    ({"x": 1}, {"additionalProperties": False}, False),
+    ({"x": 1}, {"additionalProperties": {"type": "integer"}}, True),
+    ({"x": True}, {"additionalProperties": {"type": "integer"}}, False),
+    (2, {"allOf": [{"minimum": 2}, {"type": "integer"}]}, True),
+    (1, {"allOf": [{"minimum": 2}, {"type": "integer"}]}, False),
+    (None, {"anyOf": [False, {"type": "null"}]}, True),
+    (None, {"anyOf": [False, {"type": "string"}]}, False),
+    (1, {"oneOf": [{"type": "integer"}, {"type": "number"}]}, False),
+    (1.5, {"oneOf": [{"type": "integer"}, {"type": "number"}]}, True),
+    (True, {"not": {"const": 1}}, True),
+    (1, {"not": {"const": 1}}, False),
+])
+def test_is_valid_value(router_modules, value, schema, valid):
+    codec, _ = router_modules
+    assert codec.is_valid_value(value, schema) is valid
+
+
+def test_parse_and_grammar_constraints(router_modules):
+    codec, grammar = router_modules
+    schema = {
+        "type": "object",
+        "properties": {
+            "choice": {"type": "integer", "enum": [1, True, "1"]},
+            "count": {"type": "integer", "minimum": 0, "maximum": 6, "multipleOf": 2},
+            "items": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 4,
+                                                "multipleOf": 2},
+                      "uniqueItems": True, "minItems": 1, "maxItems": 2},
+        },
+        "required": ["choice", "count", "items"],
+        "additionalProperties": False,
+    }
+    offered = {"example": schema}
+    tools = [{"function": {"name": "example", "parameters": schema}}]
+    assert codec.parse("CALL example choice=1 count=2 items=[2,4]", offered) == {
+        "name": "example", "arguments": {"choice": 1, "count": 2, "items": [2, 4]},
+    }
+    for args in (
+        "choice=true count=2 items=[2]", 'choice="1" count=2 items=[2]',
+        "choice=1 count=3 items=[2]", "choice=1 count=2 items=[3]",
+        "choice=1 count=2 items=[2,2]", "choice=1 count=2 items=[]",
+        "choice=1 count=2 items=[2] unexpected=1", "choice=1 count=2",
+    ):
+        assert codec.parse(f"CALL example {args}", offered) is None
+
+    rules = [line.partition(" ::= ")[2] for line in grammar.compile_grammar(tools).splitlines()]
+    assert '"1"' in rules
+    assert '"0" | "2" | "4" | "6"' in rules
+    assert '"2"' in rules and '"4"' in rules
+    assert all(token not in rules for token in ('"true"', r'"\"1\""', '"3"'))
+
+
+def test_runtime_imports_with_jsonschema_blocked():
+    subprocess.run(
+        [sys.executable, "-I", "-c",
+         "import sys; sys.path.insert(0, sys.argv[1]); sys.modules['jsonschema'] = None; "
+         "import router_runtime.codec, router_runtime.grammar", str(PLUGIN_DIR)],
+        check=True,
+    )
+
+
+INVENTORY = PLUGIN_DIR.parent / "historical" / "full_catalog_lookup" / "inventory.json"
+INVENTORY_ACTIONS = json.loads(INVENTORY.read_text(encoding="utf-8"))["actions"] if INVENTORY.is_file() else {}
+
+
+def _inventory_example(schema):
+    if "const" in schema:
+        return schema["const"]
+    if "enum" in schema:
+        return schema["enum"][0]
+    kind = schema["type"]
+    if kind == "array":
+        return [_inventory_example(schema["items"]) for _ in range(schema.get("minItems", 0))]
+    if kind in ("integer", "number"):
+        return schema.get("minimum", 0)
+    return {"string": "example", "boolean": False, "null": None}[kind]
+
+
+@pytest.mark.parametrize("name", sorted(INVENTORY_ACTIONS) or [
+    pytest.param(None, marks=pytest.mark.skip(reason="COVAS:NEXT inventory is unavailable")),
+])
+def test_inventory_schema_and_grammar_parity(router_modules, monkeypatch, name):
+    validator_type = pytest.importorskip("jsonschema").Draft202012Validator
+    codec, grammar = router_modules
+    record = INVENTORY_ACTIONS[name]
+    variants = record["lookup_variants"] or []
+    schema = record["schema"]
+    validator = validator_type(schema)
+    properties = schema.get("properties", {})
+    valid = {key: _inventory_example(properties[key]) for key in schema.get("required", ())}
+    wrong_type = {**valid, next(iter(properties), "extra"): {"invalid": True}}
+    candidates = [valid, {}, wrong_type, None, [], *variants]
+    for key, spec in properties.items():
+        values = [None, True, False, 0, 1.0, "unlisted", [], {}, _inventory_example(spec)]
+        values.extend(spec.get("enum", ()))
+        if spec.get("type") == "array":
+            item = _inventory_example(spec["items"])
+            values.extend(([item], [item, item], [{"invalid": True}]))
+        for bound, delta in (("minimum", -1), ("maximum", 1)):
+            if bound in spec:
+                values.extend((spec[bound], spec[bound] + delta))
+        candidates.extend({**valid, key: value} for value in values)
+
+    offered = {name: schema}
+    for arguments in candidates:
+        assert codec.is_valid_value(arguments, schema) == validator.is_valid(arguments), arguments
+
+    assert validator.is_valid(valid)
+    assert not validator.is_valid([])
+    if codec.is_simple_schema(schema):
+        for arguments in [valid, {}, *variants]:
+            call = {"name": name, "arguments": arguments}
+            command = codec.encode(call, offered)
+            expected = call if validator.is_valid(arguments) else None
+            assert codec.parse(command, offered) == expected
+        assert codec.parse(f"CALL {name} unexpected=1", offered) is None
+    else:
+        assert codec.parse(f"CALL {name}", offered) == name
+        assert codec.parse(f"CALL {name} unexpected=1", offered) is None
+
+    tools = [{"function": {"name": name, "parameters": schema}}]
+    compiled = grammar.compile_grammar(tools)
+    assert '"CALL "' in compiled
+    # Compile with the previous validation oracle through the uncached entry point.
+    monkeypatch.setattr(grammar, "is_valid_value",
+                        lambda value, spec: validator_type(spec).is_valid(value))
+    assert compiled == grammar._compile(codec.dump(offered))

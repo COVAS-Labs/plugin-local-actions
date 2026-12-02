@@ -21,7 +21,8 @@ cmake --build "$build_dir" --config Release --parallel
 cmake --install "$build_dir" --config Release
 
 if [[ "${SKIP_PIP:-0}" != 1 ]]; then
-    python3 -m pip install --upgrade --target ./deps -r requirements.txt
+    rm -rf -- ./deps
+    python3 -m pip install --no-deps --upgrade --target ./deps -r requirements.txt
 fi
 
 files=(cn-plugin-action-router.py manifest.json __init__.py lookup.json requirements.txt)

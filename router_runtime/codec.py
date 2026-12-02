@@ -2,8 +2,8 @@
 import json
 import re
 import unicodedata
-
-from jsonschema import Draft202012Validator
+from decimal import Decimal, localcontext
+from math import isfinite
 
 ASSISTANT = "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
 
@@ -16,6 +16,113 @@ SYSTEM = (
     "For ambiguity, missing arguments, unavailable actions, negation, quotes or chatter, "
     "reply FALLBACK. Examples are illustrations. Do not explain."
 )
+
+
+def _is_number(value):
+    return type(value) is int or (type(value) is float and isfinite(value))
+
+
+_TYPE_CHECKS = {
+    "null": lambda value: value is None,
+    "boolean": lambda value: isinstance(value, bool),
+    "integer": lambda value: _is_number(value) and (
+        isinstance(value, int) or value.is_integer()
+    ),
+    "number": _is_number,
+    "string": lambda value: isinstance(value, str),
+    "array": lambda value: isinstance(value, list),
+    "object": lambda value: isinstance(value, dict),
+}
+
+
+def _json_equal(left, right):
+    if _is_number(left) and _is_number(right):
+        return left == right
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, list):
+        return len(left) == len(right) and all(
+            _json_equal(a, b) for a, b in zip(left, right)
+        )
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(
+            _json_equal(value, right[key]) for key, value in left.items()
+        )
+    return left == right
+
+
+def _is_multiple(value, divisor):
+    if not _is_number(divisor) or divisor <= 0:
+        return False
+    number, step = Decimal(str(value)), Decimal(str(divisor))
+    # Decimal remainder needs enough precision for the full integer quotient.
+    with localcontext() as context:
+        context.prec = max(
+            len(number.as_tuple().digits), len(step.as_tuple().digits),
+            number.adjusted() - step.adjusted() + 1,
+        )
+        return number % step == 0
+
+
+def is_valid_value(value, schema) -> bool:
+    """Validate a JSON value against the keywords supported by the router."""
+    if isinstance(schema, bool):
+        return schema
+    if "type" in schema:
+        kinds = schema["type"]
+        if isinstance(kinds, str):
+            kinds = [kinds]
+        if not any(_TYPE_CHECKS[kind](value) for kind in kinds):
+            return False
+    if "const" in schema and not _json_equal(value, schema["const"]):
+        return False
+    if "enum" in schema and not any(_json_equal(value, item) for item in schema["enum"]):
+        return False
+
+    if type(value) in (int, float):
+        if not _is_number(value):
+            return False
+        if not (schema.get("minimum", -float("inf")) <= value <=
+                schema.get("maximum", float("inf"))):
+            return False
+        if not (schema.get("exclusiveMinimum", -float("inf")) < value <
+                schema.get("exclusiveMaximum", float("inf"))):
+            return False
+        if "multipleOf" in schema and not _is_multiple(value, schema["multipleOf"]):
+            return False
+    if isinstance(value, str):
+        if not schema.get("minLength", 0) <= len(value) <= schema.get("maxLength", len(value)):
+            return False
+        if "pattern" in schema and re.search(schema["pattern"], value) is None:
+            return False
+    if isinstance(value, list):
+        if not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", len(value)):
+            return False
+        if schema.get("uniqueItems") and any(
+            _json_equal(left, value[index])
+            for end, left in enumerate(value) for index in range(end)
+        ):
+            return False
+        items = schema.get("items")
+        if isinstance(items, (dict, bool)) and not all(is_valid_value(item, items) for item in value):
+            return False
+    if isinstance(value, dict):
+        if not schema.get("minProperties", 0) <= len(value) <= schema.get("maxProperties", len(value)):
+            return False
+        if not value.keys() >= set(schema.get("required", ())):
+            return False
+        properties = schema.get("properties", {})
+        additional = schema.get("additionalProperties", True)
+        if not all(is_valid_value(item, properties.get(key, additional)) for key, item in value.items()):
+            return False
+
+    if "allOf" in schema and not all(is_valid_value(value, sub) for sub in schema["allOf"]):
+        return False
+    if "anyOf" in schema and not any(is_valid_value(value, sub) for sub in schema["anyOf"]):
+        return False
+    if "oneOf" in schema and sum(is_valid_value(value, sub) for sub in schema["oneOf"]) != 1:
+        return False
+    return "not" not in schema or not is_valid_value(value, schema["not"])
 
 
 def is_simple_scalar(schema):
@@ -202,6 +309,6 @@ def parse(text, offered):
         if key in args or (args and key < next(reversed(args))) or not text.startswith("=", pos):
             raise ValueError("Expected sorted, unique key=value arguments")
         args[key], pos = read_value(text, pos + 1, props.get(key, {}))
-    if args.keys() <= props.keys() and Draft202012Validator(schema).is_valid(args):
+    if args.keys() <= props.keys() and is_valid_value(args, schema):
         return {"name": name, "arguments": args}
     return None
