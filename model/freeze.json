@@ -1,273 +1,36 @@
 {
+  "version": "gate-v2-sem0",
   "model_sha256": "acd9d0a760499ffe95daa5832171a4304f2fc851ce7375846a73843b14c45646",
   "head_sha256": "fa87680776ddd39487fc198f65b962749a33e1cc5dcf67d729e0bde24271d3ae",
   "head_law": {
-    "intercept": -1.5802976678013847,
-    "slope": 1.52398868193288,
-    "k_min": 2.0,
-    "k_max": 20.0,
-    "fit_points": [
-      {
-        "size": "8",
-        "mean_k": 8.0,
-        "actual": 0.8426300883293152,
-        "pred": 0.8304398411860568,
-        "recall": 1.0,
-        "positives": 280
-      },
-      {
-        "size": "10",
-        "mean_k": 10.0,
-        "actual": 0.9083338975906372,
-        "pred": 0.8731183058711436,
-        "recall": 0.9965156794425087,
-        "positives": 287
-      },
-      {
-        "size": "12",
-        "mean_k": 12.0,
-        "actual": 0.8075978755950928,
-        "pred": 0.9008470555546265,
-        "recall": 1.0,
-        "positives": 288
-      },
-      {
-        "size": "full",
-        "mean_k": 16.565217391304348,
-        "actual": 0.9533084034919739,
-        "pred": 0.9369087393881718,
-        "recall": 0.9966777408637874,
-        "positives": 301
-      }
-    ]
+    "cutoff": 0.5,
+    "calibration_recall": 1.0,
+    "calibration_fast_reject_rate": 0.6297,
+    "calibration_sizes": ["4", "6", "8", "10", "12", "full"]
   },
   "call_law": {
-    "alpha": 3.0,
-    "c_norm": -5.821104637961656e-06,
-    "pooled_utility": 690.0,
-    "pooled_accepted": 690,
-    "pooled_wrong": 0,
+    "signal": "sum_sem0_logprob",
+    "family": "raw",
+    "cutoff": -0.2,
+    "joint_prob_floor": 0.8187307530779818,
+    "calibration_error_cap": 0.01,
+    "pooled_utility": 735.0,
+    "pooled_accepted": 815,
+    "pooled_wrong": 8,
+    "pooled_error_rate": 0.00972,
     "per_size": {
-      "8": {
-        "accepted": 115,
-        "wrong": 0,
-        "utility": 115.0
-      },
-      "10": {
-        "accepted": 147,
-        "wrong": 0,
-        "utility": 147.0
-      },
-      "12": {
-        "accepted": 183,
-        "wrong": 0,
-        "utility": 183.0
-      },
-      "full": {
-        "accepted": 245,
-        "wrong": 0,
-        "utility": 245.0
-      }
-    }
-  },
-  "alpha0_baseline": {
-    "alpha": 0.0,
-    "c_norm": -0.004275579150998965,
-    "pooled_utility": 518.0,
-    "pooled_accepted": 584,
-    "pooled_wrong": 6,
-    "per_size": {
-      "8": {
-        "accepted": 158,
-        "wrong": 6,
-        "utility": 92.0
-      },
-      "10": {
-        "accepted": 147,
-        "wrong": 0,
-        "utility": 147.0
-      },
-      "12": {
-        "accepted": 147,
-        "wrong": 0,
-        "utility": 147.0
-      },
-      "full": {
-        "accepted": 132,
-        "wrong": 0,
-        "utility": 132.0
-      }
+      "4": {"accepted": 108, "wrong": 0, "utility": 108.0},
+      "6": {"accepted": 126, "wrong": 0, "utility": 126.0},
+      "8": {"accepted": 136, "wrong": 1, "utility": 126.0},
+      "10": {"accepted": 138, "wrong": 3, "utility": 108.0},
+      "12": {"accepted": 148, "wrong": 1, "utility": 138.0},
+      "full": {"accepted": 159, "wrong": 3, "utility": 129.0}
     }
   },
   "hint_policy": {
     "cutoff": 0.2355632781982422,
-    "utility": -31.5,
-    "accepted": 89,
-    "wrong": 4,
     "signal": "first_token_margin",
-    "family": "raw",
-    "comparison": {
-      "tool_name_logprob": {
-        "cutoff": -0.011399157248888514,
-        "utility": -23.0,
-        "accepted": 73,
-        "wrong": 3
-      },
-      "first_token_margin": {
-        "cutoff": 0.2355632781982422,
-        "utility": -31.5,
-        "accepted": 89,
-        "wrong": 4
-      }
-    },
-    "candidates": 98
+    "family": "raw"
   },
-  "alpha_grid_top5": [
-    {
-      "alpha": 3.0,
-      "c_norm": -5.821104637961656e-06,
-      "pooled_utility": 690.0,
-      "pooled_accepted": 690,
-      "pooled_wrong": 0,
-      "per_size": {
-        "8": {
-          "accepted": 115,
-          "wrong": 0,
-          "utility": 115.0
-        },
-        "10": {
-          "accepted": 147,
-          "wrong": 0,
-          "utility": 147.0
-        },
-        "12": {
-          "accepted": 183,
-          "wrong": 0,
-          "utility": 183.0
-        },
-        "full": {
-          "accepted": 245,
-          "wrong": 0,
-          "utility": 245.0
-        }
-      }
-    },
-    {
-      "alpha": 2.9,
-      "c_norm": -7.251530150248221e-06,
-      "pooled_utility": 688.0,
-      "pooled_accepted": 688,
-      "pooled_wrong": 0,
-      "per_size": {
-        "8": {
-          "accepted": 115,
-          "wrong": 0,
-          "utility": 115.0
-        },
-        "10": {
-          "accepted": 147,
-          "wrong": 0,
-          "utility": 147.0
-        },
-        "12": {
-          "accepted": 183,
-          "wrong": 0,
-          "utility": 183.0
-        },
-        "full": {
-          "accepted": 243,
-          "wrong": 0,
-          "utility": 243.0
-        }
-      }
-    },
-    {
-      "alpha": 1.9,
-      "c_norm": -0.00012910238658196048,
-      "pooled_utility": 686.0,
-      "pooled_accepted": 840,
-      "pooled_wrong": 14,
-      "per_size": {
-        "8": {
-          "accepted": 170,
-          "wrong": 7,
-          "utility": 93.0
-        },
-        "10": {
-          "accepted": 201,
-          "wrong": 7,
-          "utility": 124.0
-        },
-        "12": {
-          "accepted": 216,
-          "wrong": 0,
-          "utility": 216.0
-        },
-        "full": {
-          "accepted": 253,
-          "wrong": 0,
-          "utility": 253.0
-        }
-      }
-    },
-    {
-      "alpha": 2.8,
-      "c_norm": -9.033455467718972e-06,
-      "pooled_utility": 686.0,
-      "pooled_accepted": 686,
-      "pooled_wrong": 0,
-      "per_size": {
-        "8": {
-          "accepted": 115,
-          "wrong": 0,
-          "utility": 115.0
-        },
-        "10": {
-          "accepted": 147,
-          "wrong": 0,
-          "utility": 147.0
-        },
-        "12": {
-          "accepted": 183,
-          "wrong": 0,
-          "utility": 183.0
-        },
-        "full": {
-          "accepted": 241,
-          "wrong": 0,
-          "utility": 241.0
-        }
-      }
-    },
-    {
-      "alpha": 2.3,
-      "c_norm": -5.8073044400843467e-05,
-      "pooled_utility": 683.0,
-      "pooled_accepted": 859,
-      "pooled_wrong": 16,
-      "per_size": {
-        "8": {
-          "accepted": 170,
-          "wrong": 7,
-          "utility": 93.0
-        },
-        "10": {
-          "accepted": 203,
-          "wrong": 7,
-          "utility": 126.0
-        },
-        "12": {
-          "accepted": 220,
-          "wrong": 0,
-          "utility": 220.0
-        },
-        "full": {
-          "accepted": 266,
-          "wrong": 2,
-          "utility": 244.0
-        }
-      }
-    }
-  ],
-  "created_at": "2026-12-01T22:23:49.455358+00:00"
+  "created_at": "2026-12-02T11:33:00+00:00"
 }

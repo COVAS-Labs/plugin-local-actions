@@ -273,3 +273,92 @@ def test_inference_error_uses_host_error_type(model_and_router):
     with pytest.raises(LLMError, match="native failure") as failure:
         model.generate([USER], TOOLS)
     assert failure.value.original_error is error
+
+
+def test_semantic_span_tracker_and_gate_v2():
+    sys.path.insert(0, str(PLUGIN_DIR))
+    try:
+        from router_runtime.head import (
+            DEFAULT_FREEZE,
+            SemanticSpanTracker,
+            abort_checker,
+            call_cutoff_fn,
+            call_policy_fn,
+            features,
+            head_cutoff_fn,
+        )
+    finally:
+        sys.path.pop(0)
+
+    def sample(raw_lp, raw_mg=5.0):
+        return SimpleNamespace(raw_logprob=raw_lp, raw_margin=raw_mg, masked_logprob=raw_lp, masked_margin=raw_mg)
+
+    # 1. Flat small-K safety: k=2, 4, 6, 10, 20 all keep cutoff=-0.20 and head=0.50
+    for k in (2, 4, 6, 8, 10, 20):
+        assert head_cutoff_fn(k, DEFAULT_FREEZE["head_law"]) == pytest.approx(0.50)
+        assert call_cutoff_fn(k, DEFAULT_FREEZE["call_law"]) == pytest.approx(-0.20)
+
+    # 2. Legacy freeze backward compatibility
+    legacy_head = {"intercept": -1.5802976678013847, "slope": 1.52398868193288}
+    legacy_call = {"alpha": 3.0, "c_norm": -5.821104637961656e-06}
+    assert head_cutoff_fn(10, legacy_head) == pytest.approx(0.8731, abs=1e-3)
+    assert call_cutoff_fn(10, legacy_call) == pytest.approx(-0.004244, abs=1e-5)
+
+    # 3. Syntax / argument-key tokens (` submenu`, `=`, ` tab`) are skipped; BPE-merged `=n` overlaps value
+    pieces = [b"CALL", b" showUI", b" submenu", b"=", b"location", b" tab", b"=n", b"avigation"]
+    scores = [-0.05, -0.001, -0.124, -0.004, -0.002, -0.08, -0.10, -0.001]
+    ev = features(0.998, "CALL showUI submenu=location tab=navigation", pieces, scores, 3.2)
+    # Only Token 0 (-0.05) + name (-0.001) + values (-0.002, -0.10, -0.001) count; keys & '=' skipped!
+    assert ev["sum_sem0_logprob"] == pytest.approx(-0.05 - 0.001 - 0.002 - 0.10 - 0.001)
+
+    # 4. Quoted keys & quoted values (e.g. `"hud mode"=combat`, `subsystem="Power Plant"`)
+    tracker = SemanticSpanTracker()
+    hud_pieces = [b"CALL", b" Change_ship_HUD_mode", b' "', b"hud", b" mode", b'"', b"=", b"combat"]
+    hud_flags = [tracker.feed(p) for p in hud_pieces]
+    assert hud_flags == [
+        (True, False),   # CALL
+        (False, True),   # Change_ship_HUD_mode (name)
+        (False, False),  # ' "' (key start)
+        (False, False),  # 'hud' (key)
+        (False, False),  # ' mode' (key with space inside quotes)
+        (False, False),  # '"' (key end)
+        (False, False),  # '=' (delimiter)
+        (False, True),   # 'combat' (value)
+    ]
+
+    tracker2 = SemanticSpanTracker()
+    sub_pieces = [b"CALL", b" targetSubmodule", b" subsystem", b'="', b"Power", b" Plant", b'"']
+    sub_flags = [tracker2.feed(p) for p in sub_pieces]
+    assert sub_flags == [
+        (True, False),   # CALL
+        (False, True),   # name
+        (False, False),  # key
+        (False, True),   # '="' overlaps quote of value
+        (False, True),   # 'Power' (quoted value)
+        (False, True),   # ' Plant' (space inside quoted value)
+        (False, True),   # '"' (closing quote of value)
+    ]
+
+    # 5. Streaming abort_checker passes navigation panel (issues.md) and aborts early on weak token 0
+    offered = {
+        "showUI": {
+            "type": "object",
+            "properties": {
+                "tab": {"type": "string", "enum": ["navigation", "status"]},
+                "submenu": {"type": "string", "enum": ["location"]},
+            },
+        }
+    }
+    gates = {
+        "call": call_policy_fn(6, DEFAULT_FREEZE["call_law"]),
+        "hint": DEFAULT_FREEZE["hint_policy"],
+    }
+    chk = abort_checker(offered, gates)
+    samps = []
+    for p, sc in zip(pieces, scores, strict=True):
+        samps.append(sample(sc))
+        assert chk(p, samps) is None
+
+    # Weak Token 0 (-0.30 < -0.20) aborts immediately on token 0
+    chk_bad = abort_checker(offered, gates)
+    assert chk_bad(b"CALL", [sample(-0.30, 0.9)]) == "tg_aborted"

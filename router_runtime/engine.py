@@ -8,7 +8,7 @@ from time import perf_counter
 from typing import Any, Literal
 
 from .codec import parse, prompt, schemas
-from .head import DEFAULT_FREEZE, Head, abort_checker, call_cutoff_fn, features, gate_value, head_cutoff_fn
+from .head import DEFAULT_FREEZE, Head, abort_checker, call_policy_fn, features, gate_value, head_cutoff_fn
 from .native import NativeBridge
 from .retrieval import Retriever, StaticEncoder, load_lookup_json
 
@@ -60,11 +60,7 @@ class ActionRouter:
         k = len(offered)
         dyn_head = head_cutoff_fn(k, self.freeze["head_law"], self.k_max)
         gates = {
-            "call": {
-                "signal": "min_name_arg_logprob",
-                "family": "raw",
-                "cutoff": call_cutoff_fn(k, self.freeze["call_law"], self.k_max),
-            },
+            "call": call_policy_fn(k, self.freeze["call_law"], self.k_max),
             "hint": self.freeze["hint_policy"],
         }
         hidden = self.native.prefill(prompt(tools, utterance, neighbors))
