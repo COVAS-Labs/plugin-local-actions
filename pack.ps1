@@ -1,7 +1,13 @@
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
-    $buildDir = if ($env:LLAMA_PREBUILT_DIR) { 'build/prebuilt' } else { 'build/source' }
+    $buildDir = if ($env:CMAKE_BUILD_DIR) {
+        $env:CMAKE_BUILD_DIR
+    } elseif ($env:LLAMA_PREBUILT_DIR) {
+        'build/prebuilt'
+    } else {
+        'b'
+    }
     $configure = @(
         '-S', 'native_src', '-B', $buildDir,
         '-DCMAKE_BUILD_TYPE=Release',

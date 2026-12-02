@@ -76,7 +76,7 @@ else()
         if(NOT llama_cpp_POPULATED)
             FetchContent_Populate(llama_cpp)
         endif()
-        add_subdirectory("${llama_cpp_SOURCE_DIR}" "${llama_cpp_BINARY_DIR}" EXCLUDE_FROM_ALL)
+        add_subdirectory("${llama_cpp_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/l" EXCLUDE_FROM_ALL)
     endif()
     target_link_libraries(router_bridge PRIVATE llama ggml)
     # These backends are discovered at runtime, so the linker cannot pull them in.
