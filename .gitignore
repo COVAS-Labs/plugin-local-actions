@@ -1,0 +1,10 @@
+/model/*.gguf
+/model/head.json
+/model/potion-multi-128m/
+/native/
+/deps/
+/dist/
+/build/
+__pycache__/
+*.pyc
+.pytest_cache/

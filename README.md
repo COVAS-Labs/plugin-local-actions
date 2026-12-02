@@ -1,0 +1,74 @@
+# COVAS:NEXT Plugin Action Router
+
+Select **Action Router (Qwen3.5-0.8B)** in the main LLM settings. The provider ID is
+`action-router` and it is available only in the `llm` slot.
+
+The local Qwen3.5-0.8B Typed-DSL router takes the latest user utterance and the tools
+offered by COVAS:NEXT. A complete, accepted decision returns one tool call with typed
+arguments. When the router abstains, produces a name-only hint, or receives a request
+without tools or a fresh user utterance, it responds with
+`im sorry dave i'm afraid i can't do that`. This includes post-tool follow-ups and
+memory summarization. This version runs without a fallback LLM or prompt caching.
+
+## Defaults
+
+| Setting | Default |
+| --- | --- |
+| Context size (`n_ctx`) | `4096` |
+| GPU layers (`n_gpu_layers`) | `-1` (all) |
+| Device (`device`) | `auto` |
+| Tool shortlist size (`shortlist_limit`) | `10` (`0` keeps all offered tools) |
+| Gate K max safety cap (`k_max`) | `10` |
+
+## Vulkan on Windows and Linux
+
+With a working Vulkan driver and the packaged native backend, **Auto** can use a
+Vulkan GPU. Choose **CPU only** for CPU execution, **Vulkan auto** for automatic
+Vulkan device selection, or a named device such as **Vulkan0** from the detected
+list. With **Vulkan auto**, the **Vulkan visible devices** field sets
+`GGML_VK_VISIBLE_DEVICES` before model loading. It accepts values such as `0`,
+`1`, or `0,1`. If the Vulkan backend has already initialized in the host process,
+set the environment variable before launching COVAS:NEXT so it also applies during
+device discovery.
+
+The default GGUF is `model/model-q4_k_m.gguf`. If you stage multiple compatible
+GGUF files in `model/`, restart COVAS:NEXT to expose the **Model file** picker.
+
+## Lookup examples
+
+`lookup.json` supplies examples for shortlisting and prompting. The file contains
+an `entries` array with one `utterance` and `decision` per example.
+
+```json
+{
+  "entries": [
+    {
+      "utterance": "Close the galaxy map",
+      "decision": {
+        "name": "galaxyMapOpenOrClose",
+        "arguments": {"desired_state": "close"}
+      }
+    },
+    {"utterance": "Look up current market prices online", "decision": "web_search_agent"},
+    {"utterance": "Don't close the galaxy map", "decision": null}
+  ]
+}
+```
+
+Use a call object for complete calls, a tool-name string for a hint, and `null` for
+a fallback. Match the tool name and JSON argument types to the current COVAS:NEXT
+schema. To extend the lookup, add reviewed examples or copy the file and point
+**Lookup JSON file** at the copy. Relative paths resolve from the plugin directory.
+Restart COVAS:NEXT to load the updated file. Check edits on distinct commands and
+near misses, including cases where the tool is unavailable.
+
+## Local development and packaging
+
+From `plugin-action-router/`, run `uv run --locked python scripts/stage_local_assets.py`
+to verify and stage the locally cached GGUF, decision head, and encoder. Use
+`--download-potion` to fetch missing encoder files or `--symlink` to link verified
+local assets during development.
+
+Run `./pack.sh` on Linux or `./pack.ps1` in PowerShell on Windows to build the
+native bridge, bundle dependencies, and create `dist/cn-plugin-action-router.zip`.
+Use the package for the platform running COVAS:NEXT.

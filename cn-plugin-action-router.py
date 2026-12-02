@@ -1,0 +1,352 @@
+"""Local Qwen3.5 Typed-DSL action router plugin for COVAS:NEXT."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+from threading import Lock
+from time import perf_counter
+from typing import TYPE_CHECKING, Any, List
+
+if TYPE_CHECKING:
+    from lib.Logger import ModelUsageStats, log
+else:
+    try:
+        from lib.Logger import ModelUsageStats, log
+    except ImportError:
+        from lib.Logger import log
+
+        class ModelUsageStats:  # type: ignore[no-redef]
+            def __init__(
+                self,
+                input_tokens: int | None = None,
+                output_tokens: int | None = None,
+                total_tokens: int | None = None,
+                cached_tokens: int | None = None,
+                reasoning_tokens: int | None = None,
+                provider: str | None = None,
+                model_name: str | None = None,
+                response_ms: float | None = None,
+                output_chars: int | None = None,
+            ):
+                self.input_tokens = input_tokens
+                self.output_tokens = output_tokens
+                self.total_tokens = total_tokens
+                self.cached_tokens = cached_tokens
+                self.reasoning_tokens = reasoning_tokens
+                self.provider = provider
+                self.model_name = model_name
+                self.response_ms = response_ms
+                self.output_chars = output_chars
+
+from lib.Models import LLMError, LLMModel
+from lib.PluginBase import PluginBase, PluginManifest
+from lib.PluginSettingDefinitions import (
+    ModelProviderDefinition,
+    NumericalSetting,
+    ParagraphSetting,
+    PluginSettings,
+    SelectOption,
+    SelectSetting,
+    SettingsElement,
+    SettingsGrid,
+    TextSetting,
+    ToggleSetting,
+)
+
+PLUGIN_DIR = Path(__file__).absolute().parent
+
+if __package__:
+    from .router_runtime.engine import ActionRouter
+    from .router_runtime.native import list_devices
+else:
+    sys.path.insert(0, str(PLUGIN_DIR))
+    try:
+        from router_runtime.engine import ActionRouter
+        from router_runtime.native import list_devices
+    finally:
+        sys.path.pop(0)
+
+FALLBACK_RESPONSE = "im sorry dave i'm afraid i can't do that"
+MODEL_FILE = "model-q4_k_m.gguf"
+DEFAULT_THREADS = max(1, (os.cpu_count() or 4) // 2)
+SYNTHETIC_PREFIXES = (
+    "[Game Event,",
+    "[IMPORTANT Game Event,",
+    "[External Event,",
+    "[Ship logbook,",
+    "[Quest dialog]",
+    "[Quest sound]",
+)
+
+
+def extract_latest_user_utterance(messages: list[dict]) -> str | None:
+    for message in reversed(messages):
+        role = message.get("role")
+        if role in ("assistant", "tool"):
+            return None
+        if role != "user":
+            continue
+
+        content = message.get("content")
+        if isinstance(content, list):
+            content = "\n".join(
+                part["text"].strip()
+                for part in content
+                if isinstance(part, dict)
+                and part.get("type") == "text"
+                and isinstance(part.get("text"), str)
+                and part["text"].strip()
+            )
+        if not isinstance(content, str):
+            continue
+        text = content.strip()
+        if not text or text.startswith(SYNTHETIC_PREFIXES):
+            continue
+        if text.startswith("# ") and "\n" in text:
+            continue
+        return text
+    return None
+
+
+def _discover_model_files(model_dir: Path) -> list[str]:
+    try:
+        return sorted(
+            path.name for path in model_dir.iterdir()
+            if path.suffix.lower() == ".gguf" and path.is_file()
+        )
+    except OSError:
+        return []
+
+
+def _select_setting(key: str, label: str, default: str, options: list[SelectOption]) -> SelectSetting:
+    return SelectSetting(
+        key=key, label=label, type="select", readonly=False, placeholder=None,
+        default_value=default, select_options=options, multi_select=False,
+    )
+
+
+def _number_setting(
+    key: str, label: str, default: int, minimum: int, maximum: int, step: int = 1,
+) -> NumericalSetting:
+    return NumericalSetting(
+        key=key, label=label, type="number", readonly=False, placeholder=None,
+        default_value=default, min_value=minimum, max_value=maximum, step=step,
+    )
+
+
+def _int_setting(settings: dict[str, Any], key: str, default: int) -> int:
+    value = settings.get(key, default)
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _float_setting(settings: dict[str, Any], key: str, default: float) -> float:
+    value = settings.get(key, default)
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _bool_setting(settings: dict[str, Any], key: str, default: bool) -> bool:
+    value = settings.get(key, default)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return default
+
+
+class ActionRouterLLMModel(LLMModel):
+    def __init__(self, plugin_dir: str | Path, settings: dict[str, Any]):
+        super().__init__("qwen3.5-0.8b-action-router", provider_name="action-router")
+        self.plugin_dir = Path(plugin_dir)
+        self.settings = dict(settings)
+        self._router: ActionRouter | None = None
+        self._lock = Lock()
+
+    def _load_router(self) -> ActionRouter:
+        settings = self.settings
+        device = str(settings.get("device") or "auto")
+        visible_devices = str(settings.get("vulkan_visible_devices") or "").strip()
+        if device == "cpu":
+            os.environ.pop("GGML_VK_VISIBLE_DEVICES", None)
+        elif device == "vulkan" and visible_devices:
+            os.environ["GGML_VK_VISIBLE_DEVICES"] = visible_devices
+            if visible_devices.isdigit():
+                device = f"Vulkan{visible_devices}"
+
+        model_dir = self.plugin_dir / "model"
+        model_path = model_dir / Path(str(settings.get("model_file") or MODEL_FILE)).name
+        if not model_path.is_file():
+            model_files = _discover_model_files(model_dir)
+            if len(model_files) == 1:
+                model_path = model_dir / model_files[0]
+
+        return ActionRouter(
+            model_path=model_path,
+            head_path=model_dir / "head.json",
+            lookup_path=self.plugin_dir / str(settings.get("lookup_file") or "lookup.json"),
+            encoder_dir=model_dir / "potion-multi-128m",
+            native_dir=self.plugin_dir / "native",
+            freeze_path=model_dir / "freeze.json",
+            device=device,
+            n_gpu_layers=_int_setting(settings, "n_gpu_layers", -1),
+            n_threads=_int_setting(settings, "n_threads", DEFAULT_THREADS),
+            n_ctx=_int_setting(settings, "n_ctx", 4096),
+            shortlist_limit=_int_setting(settings, "shortlist_limit", 10),
+            k_max=_float_setting(settings, "k_max", 10.0),
+            verbose=_bool_setting(settings, "verbose", False),
+        )
+
+    def _tool_call(self, name: str, arguments: dict[str, Any], index: int) -> Any:
+        payload = {
+            "id": f"call_{index}",
+            "type": "function",
+            "function": {"name": name, "arguments": json.dumps(arguments, ensure_ascii=False)},
+        }
+        try:
+            from openai.types.chat import ChatCompletionMessageFunctionToolCall
+        except ImportError:
+            return payload
+        return ChatCompletionMessageFunctionToolCall.model_validate(payload)
+
+    def _usage(
+        self, started_at: float, output_text: str | None, input_tokens: int = 0, output_tokens: int = 0,
+    ) -> ModelUsageStats:
+        return ModelUsageStats(
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_tokens=input_tokens + output_tokens,
+            provider=self.provider_name,
+            model_name=self.model_name,
+            response_ms=(perf_counter() - started_at) * 1000,
+            output_chars=len(output_text) if output_text is not None else None,
+        )
+
+    def generate(
+        self,
+        messages: List[dict],
+        tools: List[dict] | None = None,
+        tool_choice: Any = None,
+    ) -> tuple[str | None, List[Any] | None, ModelUsageStats]:
+        started_at = perf_counter()
+        if not tools or tool_choice == "none":
+            return FALLBACK_RESPONSE, None, self._usage(started_at, FALLBACK_RESPONSE)
+
+        utterance = extract_latest_user_utterance(messages)
+        if not utterance:
+            return FALLBACK_RESPONSE, None, self._usage(started_at, FALLBACK_RESPONSE)
+
+        try:
+            with self._lock:
+                if self._router is None:
+                    self._router = self._load_router()
+                result = self._router.predict(tools, utterance)
+
+            if result.kind == "call" and isinstance(result.decision, dict):
+                call = self._tool_call(result.decision["name"], result.decision.get("arguments") or {}, index=0)
+                usage = self._usage(started_at, result.completion, result.prompt_tokens, result.output_tokens)
+                return None, [call], usage
+        except Exception as exc:
+            raise LLMError(f"Action Router inference failed: {exc}", exc) from exc
+
+        if result.kind == "hint":
+            log("debug", f"Action Router withheld hint {result.decision} (stage={result.stage})")
+        else:
+            log("debug", f"Action Router returned fallback (stage={result.stage})")
+        usage = self._usage(started_at, FALLBACK_RESPONSE, result.prompt_tokens, result.output_tokens)
+        return FALLBACK_RESPONSE, None, usage
+
+    def close(self) -> None:
+        with self._lock:
+            if self._router is not None:
+                self._router.close()
+                self._router = None
+
+
+class ActionRouterPlugin(PluginBase):
+    def __init__(self, plugin_manifest: PluginManifest):
+        super().__init__(plugin_manifest)
+
+        device_options: list[SelectOption] = [
+            SelectOption(key="auto", label="Auto", value="auto", disabled=False),
+            SelectOption(key="cpu", label="CPU only", value="cpu", disabled=False),
+            SelectOption(key="vulkan", label="Vulkan auto", value="vulkan", disabled=False),
+        ]
+        device_options.extend(
+            SelectOption(key=name, label=f"{name}: {description}", value=name, disabled=False)
+            for name, description, _ in list_devices(os.path.join(PLUGIN_DIR, "native"))
+            if name.startswith("Vulkan")
+        )
+        runtime_fields: list[SettingsElement] = []
+        model_files = _discover_model_files(PLUGIN_DIR / "model")
+        if len(model_files) > 1:
+            runtime_fields.append(
+                _select_setting("model_file", "Model file", MODEL_FILE, [
+                    SelectOption(key=name, label=name, value=name, disabled=False)
+                    for name in model_files
+                ])
+            )
+        runtime_fields.extend([
+            _select_setting("device", "Device", "auto", device_options),
+            TextSetting(
+                key="vulkan_visible_devices", label="Vulkan visible devices", type="text",
+                readonly=False, placeholder="0 or 1 or 0,1", default_value="",
+                max_length=64, min_length=None, hidden=False,
+            ),
+            _number_setting("n_gpu_layers", "GPU layers (-1 = all)", -1, -1, 200),
+            _number_setting("n_threads", "CPU threads", DEFAULT_THREADS, 1, 128),
+            _number_setting("n_ctx", "Context size", 4096, 2048, 16384, 512),
+        ])
+        provider_settings = [
+            SettingsGrid(key="runtime", label="Runtime", fields=runtime_fields),
+            SettingsGrid(key="router", label="Router", fields=[
+                _number_setting("shortlist_limit", "Tool shortlist size (0 = all)", 10, 0, 100),
+                _number_setting("k_max", "Gate K max safety cap", 10, 2, 20),
+                TextSetting(
+                    key="lookup_file", label="Lookup JSON file", type="text", readonly=False,
+                    placeholder=None, default_value="lookup.json", max_length=None,
+                    min_length=None, hidden=False,
+                ),
+                ToggleSetting(
+                    key="verbose", label="Verbose llama.cpp logs", type="toggle",
+                    readonly=False, placeholder=None, default_value=False,
+                ),
+            ]),
+        ]
+        self.model_providers = [
+            ModelProviderDefinition(
+                kind="llm", id="action-router", label="Action Router (Qwen3.5-0.8B)",
+                slots=["llm"], settings_config=provider_settings,
+            ),
+        ]
+        self.settings_config = PluginSettings(
+            key=plugin_manifest.guid, label=plugin_manifest.name, icon="cpu",
+            grids=[SettingsGrid(key="general", label="General", fields=[
+                ParagraphSetting(
+                    key="about", label="Action Router", type="paragraph", readonly=True,
+                    placeholder=None,
+                    content=(
+                        "Routes actions locally with Qwen3.5-0.8B Typed DSL on CPU or Vulkan. "
+                        "lookup.json supplies examples for the tool shortlist and prompt. "
+                        "This release executes complete calls and uses a fixed refusal for "
+                        "other requests, without a fallback LLM."
+                    ),
+                ),
+            ])],
+        )
+
+    def create_model(self, provider_id: str, settings: dict[str, Any]) -> ActionRouterLLMModel:
+        if provider_id != "action-router":
+            raise ValueError(f"Unknown Action Router provider: {provider_id}")
+        return ActionRouterLLMModel(PLUGIN_DIR, settings)

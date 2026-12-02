@@ -1,0 +1,9 @@
+{
+  "guid": "4bb9f82c-fe91-4b1e-b1ff-e0f33b0f5c43",
+  "name": "COVAS:NEXT Plugin Action Router",
+  "version": "0.1.0",
+  "author": "COVAS-Labs",
+  "repository": "https://github.com/COVAS-Labs/plugin-local-actions",
+  "description": "Local Qwen3.5-0.8B Typed-DSL action router for COVAS:NEXT with Vulkan GPU support",
+  "entrypoint": "cn-plugin-action-router.py"
+}

@@ -1,0 +1,194 @@
+"""ctypes binding for the packaged llama.cpp bridge."""
+import ctypes as C
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from .grammar import compile_grammar
+
+
+class Sample(C.Structure):
+    _fields_ = [
+        ("raw_logprob", C.c_float),
+        ("raw_margin", C.c_float),
+        ("masked_logprob", C.c_float),
+        ("masked_margin", C.c_float),
+        ("grammar_ms", C.c_double),
+    ]
+
+
+@dataclass
+class Generation:
+    completion: str
+    pieces: list[bytes]
+    ids: list[int]
+    samples: list[Sample]
+    generated_count: int
+    aborted: str | None = None
+    eos: Sample | None = None
+
+    @property
+    def grammar_ms(self):
+        return sum(sample.grammar_ms for sample in self.samples) + (self.eos.grammar_ms if self.eos else 0)
+
+
+def _library(native_dir):
+    directory = Path(native_dir).resolve()
+    dll_directory = os.add_dll_directory(str(directory)) if os.name == "nt" else None
+    library_name = "router_bridge.dll" if os.name == "nt" else "librouter_bridge.so"
+    try:
+        lib = C.CDLL(str(directory / library_name))
+        ptr, integer, string, boolean = C.c_void_p, C.c_int, C.c_char_p, C.c_bool
+        specs = {
+            "init_backends": (integer, string, integer),
+            "device_count": (integer,),
+            "device_info": (integer, integer, ptr, integer, ptr, integer, C.POINTER(integer)),
+            "open": (ptr, string, string, integer, integer, string, integer, integer),
+            "close": (None, ptr),
+            "tokenize": (integer, ptr, string, integer, ptr, integer),
+            "piece": (integer, ptr, integer, ptr, integer),
+            "eog": (boolean, ptr, integer),
+            "clear": (None, ptr),
+            "decode": (integer, ptr, ptr, integer, integer, integer),
+            "hidden": (C.POINTER(C.c_float), ptr),
+            "compile": (boolean, ptr, string),
+            "start_grammar": (boolean, ptr, string),
+            "constrained": (integer, ptr, C.POINTER(Sample), boolean),
+            "allows": (boolean, ptr, string, string, integer),
+        }
+        for name, (result, *args) in specs.items():
+            symbol = getattr(lib, "router_" + name)
+            symbol.restype, symbol.argtypes = result, args
+    except (OSError, AttributeError):
+        if dll_directory is not None:
+            dll_directory.close()
+        raise
+    lib.dll_directory = dll_directory
+    return lib
+
+
+def list_devices(native_dir: str | Path) -> list[tuple[str, str, int]]:
+    try:
+        lib = _library(native_dir)
+    except (OSError, AttributeError):
+        return []
+    try:
+        if not lib.router_init_backends(str(Path(native_dir).resolve()).encode("utf-8"), 0):
+            return []
+        devices = []
+        for index in range(lib.router_device_count()):
+            name, desc = C.create_string_buffer(256), C.create_string_buffer(1024)
+            dev_type = C.c_int()
+            if lib.router_device_info(index, name, len(name), desc, len(desc), C.byref(dev_type)):
+                devices.append((name.value.decode("utf-8", "replace"),
+                                desc.value.decode("utf-8", "replace"), dev_type.value))
+        return devices
+    finally:
+        if lib.dll_directory is not None:
+            lib.dll_directory.close()
+
+
+class NativeBridge:
+    def __init__(self, model_path, native_dir, threads=4, n_gpu_layers=-1, device="auto",
+                 n_ctx=4096, verbose=False):
+        self.lib = _library(native_dir)
+        self.n_ctx = n_ctx if n_ctx > 0 else 4096
+        self.position = 0
+        self.ctx = self.lib.router_open(
+            str(Path(model_path).resolve()).encode("utf-8"),
+            str(Path(native_dir).resolve()).encode("utf-8"),
+            threads, n_gpu_layers, device.encode("utf-8"), self.n_ctx, int(verbose),
+        )
+        if not self.ctx:
+            self.close()
+            raise RuntimeError(f"Failed to load Qwen GGUF on {device}")
+
+    def close(self):
+        if self.ctx:
+            self.lib.router_close(self.ctx)
+            self.ctx = None
+        if self.lib.dll_directory is not None:
+            self.lib.dll_directory.close()
+            self.lib.dll_directory = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def tokens(self, text):
+        if not self.ctx:
+            raise RuntimeError("The native router is closed")
+        raw = text.encode("utf-8")
+        tokens = np.empty(len(raw) + 1, np.int32)
+        size = self.lib.router_tokenize(self.ctx, raw, len(raw), tokens.ctypes.data, len(tokens))
+        if size < 0:
+            raise RuntimeError("Prompt tokenization failed")
+        return tokens[:size]
+
+    def decode(self, tokens, output=0):
+        if not self.ctx:
+            raise RuntimeError("The native router is closed")
+        if not len(tokens):
+            return
+        if self.position + len(tokens) > self.n_ctx:
+            raise ValueError("Context limit exceeded")
+        status = self.lib.router_decode(self.ctx, tokens.ctypes.data, len(tokens), self.position, output)
+        if status:
+            raise RuntimeError(f"llama_decode failed ({status})")
+        self.position += len(tokens)
+
+    def prefill(self, prompt):
+        if not self.ctx:
+            raise RuntimeError("The native router is closed")
+        self.lib.router_clear(self.ctx)
+        self.position = 0
+        self.decode(self.tokens(prompt), output=2)
+        hidden = self.lib.router_hidden(self.ctx)
+        if not hidden:
+            raise RuntimeError("Prefill hidden state unavailable")
+        return np.ctypeslib.as_array(hidden, shape=(1024,)).copy()
+
+    def compile(self, tools):
+        if not self.ctx:
+            raise RuntimeError("The native router is closed")
+        grammar = compile_grammar(tools).encode("utf-8")
+        if not self.lib.router_compile(self.ctx, grammar):
+            raise ValueError("libllama rejected an offered catalog grammar")
+        return grammar
+
+    def allows(self, grammar, text):
+        if not self.ctx:
+            raise RuntimeError("The native router is closed")
+        raw = text.encode("utf-8")
+        return self.lib.router_allows(self.ctx, grammar, raw, len(raw))
+
+    def generate(self, grammar, limit=64, abort=None, need_masked=True):
+        if not self.ctx:
+            raise RuntimeError("The native router is closed")
+        if not self.lib.router_start_grammar(self.ctx, grammar):
+            raise RuntimeError("Could not start catalog grammar")
+        pieces, ids, samples = [], [], []
+        for count in range(limit + 1):
+            sample = Sample()
+            token = self.lib.router_constrained(self.ctx, C.byref(sample), bool(need_masked))
+            if token < 0:
+                raise RuntimeError("No grammar-valid next token")
+            if self.lib.router_eog(self.ctx, token):
+                return Generation(b"".join(pieces).decode(), pieces, ids, samples, count, eos=sample)
+            piece = C.create_string_buffer(1024)
+            length = self.lib.router_piece(self.ctx, token, piece, len(piece))
+            if length < 0:
+                raise RuntimeError("Token piece exceeded buffer")
+            chunk = piece.raw[:length]
+            pieces.append(chunk)
+            ids.append(token)
+            samples.append(sample)
+            if abort and (reason := abort(chunk, samples)):
+                return Generation(b"".join(pieces).decode("utf-8", "replace"), pieces, ids, samples, count, reason)
+            if count == limit:
+                raise RuntimeError("Constrained generation exhausted token limit before EOS")
+            self.decode(np.array([token], np.int32), output=1)
