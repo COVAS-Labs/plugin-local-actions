@@ -70,6 +70,8 @@ else:
         sys.path.pop(0)
 
 FALLBACK_RESPONSE = "im sorry dave i'm afraid i can't do that"
+TOOL_RESULT_RESPONSE = "done"
+NO_TOOLS_RESPONSE = "..."
 MODEL_FILE = "model-q4_k_m.gguf"
 DEFAULT_THREADS = max(1, (os.cpu_count() or 4) // 2)
 SYNTHETIC_PREFIXES = (
@@ -82,33 +84,45 @@ SYNTHETIC_PREFIXES = (
 )
 
 
+def _user_text(message: dict) -> str | None:
+    content = message.get("content")
+    if isinstance(content, list):
+        content = "\n".join(
+            part["text"].strip()
+            for part in content
+            if isinstance(part, dict)
+            and part.get("type") == "text"
+            and isinstance(part.get("text"), str)
+            and part["text"].strip()
+        )
+    if not isinstance(content, str):
+        return None
+    text = content.strip()
+    if not text or text.startswith(SYNTHETIC_PREFIXES):
+        return None
+    if text.startswith("# ") and "\n" in text:
+        return None
+    return text
+
+
 def extract_latest_user_utterance(messages: list[dict]) -> str | None:
     for message in reversed(messages):
         role = message.get("role")
         if role in ("assistant", "tool"):
             return None
-        if role != "user":
-            continue
-
-        content = message.get("content")
-        if isinstance(content, list):
-            content = "\n".join(
-                part["text"].strip()
-                for part in content
-                if isinstance(part, dict)
-                and part.get("type") == "text"
-                and isinstance(part.get("text"), str)
-                and part["text"].strip()
-            )
-        if not isinstance(content, str):
-            continue
-        text = content.strip()
-        if not text or text.startswith(SYNTHETIC_PREFIXES):
-            continue
-        if text.startswith("# ") and "\n" in text:
-            continue
-        return text
+        if role == "user" and (text := _user_text(message)):
+            return text
     return None
+
+
+def is_tool_followup(messages: list[dict]) -> bool:
+    for message in reversed(messages):
+        role = message.get("role")
+        if role == "tool":
+            return True
+        if role == "assistant" or (role == "user" and _user_text(message)):
+            return False
+    return False
 
 
 def _discover_model_files(model_dir: Path) -> list[str]:
@@ -135,6 +149,11 @@ def _number_setting(
         key=key, label=label, type="number", readonly=False, placeholder=None,
         default_value=default, min_value=minimum, max_value=maximum, step=step,
     )
+
+
+def _text_setting(settings: dict[str, Any], key: str, default: str) -> str:
+    value = settings.get(key)
+    return default if value is None else str(value)
 
 
 def _int_setting(settings: dict[str, Any], key: str, default: int) -> int:
@@ -171,6 +190,9 @@ class ActionRouterLLMModel(LLMModel):
         super().__init__("qwen3.5-0.8b-action-router", provider_name="action-router")
         self.plugin_dir = Path(plugin_dir)
         self.settings = dict(settings)
+        self.fallback_response = _text_setting(settings, "fallback_response", FALLBACK_RESPONSE)
+        self.tool_result_response = _text_setting(settings, "tool_result_response", TOOL_RESULT_RESPONSE)
+        self.no_tools_response = _text_setting(settings, "no_tools_response", NO_TOOLS_RESPONSE)
         self._router: ActionRouter | None = None
         self._lock = Lock()
 
@@ -240,12 +262,16 @@ class ActionRouterLLMModel(LLMModel):
         tool_choice: Any = None,
     ) -> tuple[str | None, List[Any] | None, ModelUsageStats]:
         started_at = perf_counter()
-        if not tools or tool_choice == "none":
-            return FALLBACK_RESPONSE, None, self._usage(started_at, FALLBACK_RESPONSE)
+        if not tools:
+            return self.no_tools_response, None, self._usage(started_at, self.no_tools_response)
+        if tool_choice == "none":
+            return self.fallback_response, None, self._usage(started_at, self.fallback_response)
+        if is_tool_followup(messages):
+            return self.tool_result_response, None, self._usage(started_at, self.tool_result_response)
 
         utterance = extract_latest_user_utterance(messages)
         if not utterance:
-            return FALLBACK_RESPONSE, None, self._usage(started_at, FALLBACK_RESPONSE)
+            return self.fallback_response, None, self._usage(started_at, self.fallback_response)
 
         try:
             with self._lock:
@@ -264,8 +290,8 @@ class ActionRouterLLMModel(LLMModel):
             log("debug", f"Action Router withheld hint {result.decision} (stage={result.stage})")
         else:
             log("debug", f"Action Router returned fallback (stage={result.stage})")
-        usage = self._usage(started_at, FALLBACK_RESPONSE, result.prompt_tokens, result.output_tokens)
-        return FALLBACK_RESPONSE, None, usage
+        usage = self._usage(started_at, self.fallback_response, result.prompt_tokens, result.output_tokens)
+        return self.fallback_response, None, usage
 
     def close(self) -> None:
         with self._lock:
@@ -322,6 +348,17 @@ class ActionRouterPlugin(PluginBase):
                     key="verbose", label="Verbose llama.cpp logs", type="toggle",
                     readonly=False, placeholder=None, default_value=False,
                 ),
+            ]),
+            SettingsGrid(key="responses", label="Responses", fields=[
+                TextSetting(
+                    key=key, label=label, type="text", readonly=False, placeholder=None,
+                    default_value=default, max_length=None, min_length=None, hidden=False,
+                )
+                for key, label, default in (
+                    ("fallback_response", "Fallback response", FALLBACK_RESPONSE),
+                    ("tool_result_response", "Tool completion response", TOOL_RESULT_RESPONSE),
+                    ("no_tools_response", "No-tools response", NO_TOOLS_RESPONSE),
+                )
             ]),
         ]
         self.model_providers = [

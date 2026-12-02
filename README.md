@@ -5,10 +5,16 @@ Select **Action Router (Qwen3.5-0.8B)** in the main LLM settings. The provider I
 
 The local Qwen3.5-0.8B Typed-DSL router takes the latest user utterance and the tools
 offered by COVAS:NEXT. A complete, accepted decision returns one tool call with typed
-arguments. When the router abstains, produces a name-only hint, or receives a request
-without tools or a fresh user utterance, it responds with
-`im sorry dave i'm afraid i can't do that`. This includes post-tool follow-ups and
-memory summarization. This version runs without a fallback LLM or prompt caching.
+arguments. This version runs without a fallback LLM or prompt caching.
+
+The provider's **Responses** settings let you customize these sentences. An empty
+value gives an empty response.
+
+| Setting | Default | When used |
+| --- | --- | --- |
+| Fallback response (`fallback_response`) | `im sorry dave i'm afraid i can't do that` | Tool use is disabled, there is no fresh utterance or pending tool result, or the router abstains or withholds a name-only hint. |
+| Tool completion response (`tool_result_response`) | `done` | Tools are available and enabled, and the latest conversational message is a tool result. |
+| No-tools response (`no_tools_response`) | `...` | The request has no tools, including memory summarization requests without tools. |
 
 ## Defaults
 

@@ -16,6 +16,8 @@ PLUGIN_DIR = Path(__file__).resolve().parents[1]
 ENTRYPOINT = PLUGIN_DIR / "cn-plugin-action-router.py"
 REFUSAL = "im sorry dave i'm afraid i can't do that"
 USER = {"role": "user", "content": "Close the map"}
+TOOL_RESULT = {"role": "tool", "content": "Done"}
+GAME_EVENT = {"role": "user", "content": "[Game Event, now] Event text"}
 TOOLS = [{
     "type": "function",
     "function": {
@@ -129,6 +131,17 @@ def test_device_and_model_settings(entrypoint, monkeypatch, tmp_path):
         "k_max": 10,
         "lookup_file": "lookup.json",
         "verbose": False,
+        "fallback_response": REFUSAL,
+        "tool_result_response": "done",
+        "no_tools_response": "...",
+    }
+    assert {
+        key: (settings[key]["label"], settings[key]["type"])
+        for key in ("fallback_response", "tool_result_response", "no_tools_response")
+    } == {
+        "fallback_response": ("Fallback response", "text"),
+        "tool_result_response": ("Tool completion response", "text"),
+        "no_tools_response": ("No-tools response", "text"),
     }
 
 
@@ -189,7 +202,7 @@ def test_generated_router_outcomes(model_and_router, kind, decision):
     )
 
     factory.assert_not_called()
-    text, calls, usage = model.generate([USER], TOOLS)
+    text, calls, usage = model.generate([USER, TOOL_RESULT, USER], TOOLS)
     factory.assert_called_once()
     router.predict.assert_called_once_with(TOOLS, "Close the map")
 
@@ -215,21 +228,57 @@ def test_generated_router_outcomes(model_and_router, kind, decision):
     router.close.assert_called_once_with()
 
 
-@pytest.mark.parametrize(("messages", "tools", "choice"), [
-    ([USER], None, None),
-    ([USER], [], None),
-    ([USER], TOOLS, "none"),
-    ([USER, {"role": "tool", "content": "Done"}], TOOLS, None),
-    ([USER, {"role": "assistant", "content": "Done"}], TOOLS, None),
-    ([{"role": "user", "content": "[Quest dialog] Close the map"}], TOOLS, None),
+@pytest.mark.parametrize(("messages", "tools", "choice", "expected"), [
+    ([USER], None, None, "..."),
+    ([USER], [], None, "..."),
+    ([USER], None, "none", "..."),
+    ([USER], TOOLS, "none", REFUSAL),
+    ([USER, TOOL_RESULT], TOOLS, "none", REFUSAL),
+    ([USER, TOOL_RESULT], TOOLS, None, "done"),
+    ([USER, TOOL_RESULT, GAME_EVENT], TOOLS, None, "done"),
+    ([USER, TOOL_RESULT, {"role": "system"}, {"role": "user", "content": "  "},
+      {"role": "user", "content": "# Ship status\nDocked: false"}], TOOLS, None, "done"),
+    ([USER, TOOL_RESULT, {"role": "assistant", "content": "Done"}], TOOLS, None, REFUSAL),
+    ([USER, {"role": "assistant", "content": "Done"}], TOOLS, None, REFUSAL),
+    ([{"role": "user", "content": "[Quest dialog] Close the map"}], TOOLS, None, REFUSAL),
 ])
-def test_fallback_without_loading_router(model_and_router, messages, tools, choice):
+def test_fallback_without_loading_router(model_and_router, messages, tools, choice, expected):
     model, router, factory = model_and_router
     text, calls, usage = model.generate(messages, tools, choice)
-    assert (text, calls) == (REFUSAL, None)
+    assert (text, calls) == (expected, None)
+    assert usage.output_chars == len(expected)
     assert (usage.input_tokens, usage.output_tokens, usage.total_tokens) == (0, 0, 0)
     factory.assert_not_called()
     router.predict.assert_not_called()
+
+
+@pytest.mark.parametrize(("settings", "expected"), [
+    ({"fallback_response": "Try again", "tool_result_response": "Complete",
+      "no_tools_response": "Standing by"}, ("Try again", "Complete", "Standing by")),
+    ({"fallback_response": "", "tool_result_response": 42, "no_tools_response": None},
+     ("", "42", "...")),
+])
+def test_custom_responses(entrypoint, monkeypatch, tmp_path, settings, expected):
+    router = Mock()
+    factory = Mock(return_value=router)
+    monkeypatch.setattr(entrypoint, "ActionRouter", factory)
+    model = entrypoint.ActionRouterLLMModel(tmp_path, settings)
+    fallback, tool_result, no_tools = expected
+
+    assert model.generate([USER], [])[:2] == (no_tools, None)
+    assert model.generate([USER, TOOL_RESULT, GAME_EVENT], TOOLS)[:2] == (tool_result, None)
+    assert model.generate([USER], TOOLS, "none")[:2] == (fallback, None)
+    assert model.generate([GAME_EVENT], TOOLS)[:2] == (fallback, None)
+    factory.assert_not_called()
+
+    for kind, decision in (("fallback", None), ("hint", "setMap")):
+        router.predict.return_value = SimpleNamespace(
+            kind=kind, decision=decision, stage="test", prompt_tokens=42, output_tokens=7,
+        )
+        text, calls, usage = model.generate([USER], TOOLS)
+        assert (text, calls) == (fallback, None)
+        assert usage.output_chars == len(fallback)
+    factory.assert_called_once()
 
 
 @pytest.mark.parametrize(("device", "expected_devices", "absolute"), [
