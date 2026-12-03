@@ -146,11 +146,7 @@ class NativeBridge:
             raise RuntimeError("The native router is closed")
         self.lib.router_clear(self.ctx)
         self.position = 0
-        self.decode(self.tokens(prompt), output=2)
-        hidden = self.lib.router_hidden(self.ctx)
-        if not hidden:
-            raise RuntimeError("Prefill hidden state unavailable")
-        return np.ctypeslib.as_array(hidden, shape=(1024,)).copy()
+        self.decode(self.tokens(prompt), output=1)
 
     def compile(self, tools):
         if not self.ctx:

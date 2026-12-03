@@ -10,8 +10,7 @@ from urllib.request import urlopen
 PLUGIN = Path(__file__).resolve().parents[1]
 CACHE = PLUGIN.parent / "experiments/.local"
 QWEN = {
-    "model-q4_k_m.gguf": "acd9d0a760499ffe95daa5832171a4304f2fc851ce7375846a73843b14c45646",
-    "head.json": "fa87680776ddd39487fc198f65b962749a33e1cc5dcf67d729e0bde24271d3ae",
+    "model-q4_k_m.gguf": "260885d1bffc4e881077c61c181a020e91b635f28f50010982a456f54f41e757",
 }
 POTION = {
     "config.json": "595e4cab2093732efd5dbe084fd5c1826b5eea693b73b4c1fd971672867d2e54",
@@ -60,7 +59,7 @@ def main():
                         help="Download missing Potion assets from the pinned Hugging Face revision")
     args = parser.parse_args()
     model = PLUGIN / "model"
-    sources = [(CACHE / "qwen35-router/top2-dsl-var/fit" / name, model / name, expected)
+    sources = [(CACHE / "qwen35-router/top2-dsl-v2/fit" / name, model / name, expected)
                for name, expected in QWEN.items()]
     sources.extend((CACHE / "models/potion-multi-128m" / name,
                     model / "potion-multi-128m" / name, expected)

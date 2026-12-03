@@ -60,11 +60,13 @@ PLUGIN_DIR = Path(__file__).absolute().parent
 
 if __package__:
     from .router_runtime.engine import ActionRouter
+    from .router_runtime.head import DEFAULT_MIN_CONFIDENCE
     from .router_runtime.native import list_devices
 else:
     sys.path.insert(0, str(PLUGIN_DIR))
     try:
         from router_runtime.engine import ActionRouter
+        from router_runtime.head import DEFAULT_MIN_CONFIDENCE
         from router_runtime.native import list_devices
     finally:
         sys.path.pop(0)
@@ -143,7 +145,7 @@ def _select_setting(key: str, label: str, default: str, options: list[SelectOpti
 
 
 def _number_setting(
-    key: str, label: str, default: int, minimum: int, maximum: int, step: int = 1,
+    key: str, label: str, default: int | float, minimum: int | float, maximum: int | float, step: int | float = 1,
 ) -> NumericalSetting:
     return NumericalSetting(
         key=key, label=label, type="number", readonly=False, placeholder=None,
@@ -214,19 +216,19 @@ class ActionRouterLLMModel(LLMModel):
             if len(model_files) == 1:
                 model_path = model_dir / model_files[0]
 
+        min_confidence = max(0.0, min(1.0, _float_setting(settings, "min_confidence", DEFAULT_MIN_CONFIDENCE)))
         return ActionRouter(
             model_path=model_path,
-            head_path=model_dir / "head.json",
             lookup_path=self.plugin_dir / str(settings.get("lookup_file") or "lookup.json"),
             encoder_dir=model_dir / "potion-multi-128m",
             native_dir=self.plugin_dir / "native",
             freeze_path=model_dir / "freeze.json",
+            min_confidence=min_confidence,
             device=device,
             n_gpu_layers=_int_setting(settings, "n_gpu_layers", -1),
             n_threads=_int_setting(settings, "n_threads", DEFAULT_THREADS),
             n_ctx=_int_setting(settings, "n_ctx", 4096),
             shortlist_limit=_int_setting(settings, "shortlist_limit", 10),
-            k_max=_float_setting(settings, "k_max", 10.0),
             verbose=_bool_setting(settings, "verbose", False),
         )
 
@@ -338,7 +340,7 @@ class ActionRouterPlugin(PluginBase):
             SettingsGrid(key="runtime", label="Runtime", fields=runtime_fields),
             SettingsGrid(key="router", label="Router", fields=[
                 _number_setting("shortlist_limit", "Tool shortlist size (0 = all)", 10, 0, 100),
-                _number_setting("k_max", "Gate K max safety cap", 10, 2, 20),
+                _number_setting("min_confidence", "Confidence threshold", DEFAULT_MIN_CONFIDENCE, 0.0, 1.0, 0.02),
                 TextSetting(
                     key="lookup_file", label="Lookup JSON file", type="text", readonly=False,
                     placeholder=None, default_value="lookup.json", max_length=None,

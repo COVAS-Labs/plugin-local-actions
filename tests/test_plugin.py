@@ -575,3 +575,37 @@ def test_inventory_schema_and_grammar_parity(router_modules, monkeypatch, name):
     monkeypatch.setattr(grammar, "is_valid_value",
                         lambda value, spec: validator_type(spec).is_valid(value))
     assert compiled == grammar._compile(codec.dump(offered))
+
+
+def test_retriever_allows_exact_override_by_default():
+    if str(PLUGIN_DIR) not in sys.path:
+        sys.path.insert(0, str(PLUGIN_DIR))
+    import numpy as np
+    from router_runtime.retrieval import Retriever, make_support
+
+    class _DummyEncoder:
+        def encode(self, texts):
+            vecs = []
+            for text in texts:
+                t = text.lower()
+                v = np.array([
+                    1.0 if "wazzup" in t else 0.0,
+                    1.0 if "map" in t else 0.0,
+                    1.0 if "other" in t else 0.0,
+                    0.1,
+                ], dtype=np.float32)
+                v /= np.linalg.norm(v)
+                vecs.append(v)
+            return np.stack(vecs) if vecs else np.zeros((0, 4), dtype=np.float32)
+
+    supports = [
+        make_support("wazzup", None),
+        make_support("close map", {"name": "setMap", "arguments": {"open": False}}),
+        make_support("other thing", None),
+    ]
+    ret = Retriever(supports, _DummyEncoder())
+    _, nbs_prod = ret.select("Wazzup!", TOOLS, limit=10)
+    assert nbs_prod[0].utterance == "wazzup" and nbs_prod[0].name is None
+
+    _, nbs_eval = ret.select("Wazzup!", TOOLS, limit=10, exclude_exact=True)
+    assert all(nb.utterance != "wazzup" for nb in nbs_eval)

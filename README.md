@@ -24,7 +24,7 @@ value gives an empty response.
 | GPU layers (`n_gpu_layers`) | `-1` (all) |
 | Device (`device`) | `auto` |
 | Tool shortlist size (`shortlist_limit`) | `10` (`0` keeps all offered tools) |
-| Gate K max safety cap (`k_max`) | `10` |
+| Confidence threshold (`min_confidence`) | `0.82` (`0.0`–`1.0`, minimum total semantic probability to execute a call) |
 
 ## Vulkan on Windows and Linux
 
@@ -42,8 +42,11 @@ GGUF files in `model/`, restart COVAS:NEXT to expose the **Model file** picker.
 
 ## Lookup examples
 
-`lookup.json` supplies examples for shortlisting and prompting. The file contains
-an `entries` array with one `utterance` and `decision` per example.
+`lookup.json` ships with a small curated starter set of voice examples and lets you
+steer or override mistakes at runtime without retraining the model. The file contains
+an `entries` array with one `utterance` and `decision` per example. Exact normalized
+utterances are matched directly in production, and nearby phrasings are retrieved as
+in-context examples.
 
 ```json
 {
@@ -71,7 +74,7 @@ near misses, including cases where the tool is unavailable.
 ## Local development and packaging
 
 From `plugin-action-router/`, run `uv run --locked python scripts/stage_local_assets.py`
-to verify and stage the locally cached GGUF, decision head, and encoder. Use
+to verify and stage the locally cached GGUF and encoder. Use
 `--download-potion` to fetch missing encoder files or `--symlink` to link verified
 local assets during development.
 

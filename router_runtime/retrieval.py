@@ -143,7 +143,7 @@ class Retriever:
                 continue
         return indices
 
-    def select(self, utterance, tools, limit=10):
+    def select(self, utterance, tools, limit=10, *, exclude_exact=False):
         vector = self.encoder.encode([utterance])[0]
         scores = self.matrix @ vector
         normalized = normalize_text(utterance)
@@ -152,7 +152,9 @@ class Retriever:
         def rank(indices):
             indices = np.array(sorted(indices), dtype=np.intp)
             indices = indices[np.argsort(-scores[indices], kind="stable")]
-            return (i for i in indices if self.normalized[i] != normalized)
+            if exclude_exact:
+                return (i for i in indices if self.normalized[i] != normalized)
+            return iter(indices)
 
         if limit is not None and 0 < limit < len(tools):
             top = islice(rank(i for valid in active.values() for i in valid), 10)
