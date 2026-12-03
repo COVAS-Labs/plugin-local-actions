@@ -86,10 +86,10 @@ SYNTHETIC_PREFIXES = (
 )
 
 
-def _user_text(message: dict) -> str | None:
+def _content_text(message: dict) -> str:
     content = message.get("content")
     if isinstance(content, list):
-        content = "\n".join(
+        return "\n".join(
             part["text"].strip()
             for part in content
             if isinstance(part, dict)
@@ -97,9 +97,11 @@ def _user_text(message: dict) -> str | None:
             and isinstance(part.get("text"), str)
             and part["text"].strip()
         )
-    if not isinstance(content, str):
-        return None
-    text = content.strip()
+    return content if isinstance(content, str) else ""
+
+
+def _user_text(message: dict) -> str | None:
+    text = _content_text(message).strip()
     if not text or text.startswith(SYNTHETIC_PREFIXES):
         return None
     if text.startswith("# ") and "\n" in text:
@@ -117,14 +119,18 @@ def extract_latest_user_utterance(messages: list[dict]) -> str | None:
     return None
 
 
-def is_tool_followup(messages: list[dict]) -> bool:
+def extract_latest_tool_result(messages: list[dict]) -> str | None:
     for message in reversed(messages):
         role = message.get("role")
         if role == "tool":
-            return True
+            return _content_text(message)
         if role == "assistant" or (role == "user" and _user_text(message)):
-            return False
-    return False
+            return None
+    return None
+
+
+def is_tool_followup(messages: list[dict]) -> bool:
+    return extract_latest_tool_result(messages) is not None
 
 
 def _discover_model_files(model_dir: Path) -> list[str]:
@@ -268,8 +274,10 @@ class ActionRouterLLMModel(LLMModel):
             return self.no_tools_response, None, self._usage(started_at, self.no_tools_response)
         if tool_choice == "none":
             return self.fallback_response, None, self._usage(started_at, self.fallback_response)
-        if is_tool_followup(messages):
-            return self.tool_result_response, None, self._usage(started_at, self.tool_result_response)
+        tool_result = extract_latest_tool_result(messages)
+        if tool_result is not None:
+            response = self.tool_result_response if self.tool_result_response.strip() else tool_result
+            return response, None, self._usage(started_at, response)
 
         utterance = extract_latest_user_utterance(messages)
         if not utterance:
@@ -358,7 +366,7 @@ class ActionRouterPlugin(PluginBase):
                 )
                 for key, label, default in (
                     ("fallback_response", "Fallback response", FALLBACK_RESPONSE),
-                    ("tool_result_response", "Tool completion response", TOOL_RESULT_RESPONSE),
+                    ("tool_result_response", "Tool completion response (empty = repeat tool result)", TOOL_RESULT_RESPONSE),
                     ("no_tools_response", "No-tools response", NO_TOOLS_RESPONSE),
                 )
             ]),

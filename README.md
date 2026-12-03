@@ -7,13 +7,14 @@ The local Qwen3.5-0.8B Typed-DSL router takes the latest user utterance and the 
 offered by COVAS:NEXT. A complete, accepted decision returns one tool call with typed
 arguments. This version runs without a fallback LLM or prompt caching.
 
-The provider's **Responses** settings let you customize these sentences. An empty
-value gives an empty response.
+The provider's **Responses** settings let you customize these sentences. Leaving
+**Tool completion response** empty repeats the previous tool result text as the
+output; leaving the other fields empty gives an empty response.
 
 | Setting | Default | When used |
 | --- | --- | --- |
 | Fallback response (`fallback_response`) | `im sorry dave i'm afraid i can't do that` | Tool use is disabled, there is no fresh utterance or pending tool result, or the router abstains or withholds a name-only hint. |
-| Tool completion response (`tool_result_response`) | `done` | Tools are available and enabled, and the latest conversational message is a tool result. |
+| Tool completion response (`tool_result_response`) | `done` | Tools are available and enabled, and the latest conversational message is a tool result. When empty, repeats the tool result text. |
 | No-tools response (`no_tools_response`) | `...` | The request has no tools, including memory summarization requests without tools. |
 
 ## Defaults

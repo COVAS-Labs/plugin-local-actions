@@ -258,6 +258,8 @@ def test_fallback_without_loading_router(model_and_router, messages, tools, choi
       "no_tools_response": "Standing by"}, ("Try again", "Complete", "Standing by")),
     ({"fallback_response": "", "tool_result_response": 42, "no_tools_response": None},
      ("", "42", "...")),
+    ({"fallback_response": "", "tool_result_response": "", "no_tools_response": ""},
+     ("", "Done", "")),
 ])
 def test_custom_responses(entrypoint, monkeypatch, tmp_path, settings, expected):
     router = Mock()
@@ -268,6 +270,10 @@ def test_custom_responses(entrypoint, monkeypatch, tmp_path, settings, expected)
 
     assert model.generate([USER], [])[:2] == (no_tools, None)
     assert model.generate([USER, TOOL_RESULT, GAME_EVENT], TOOLS)[:2] == (tool_result, None)
+    if settings.get("tool_result_response") == "":
+        multipart = {"role": "tool", "content": [{"type": "text", "text": "Landing gear deployed."}]}
+        assert model.generate([USER, multipart, GAME_EVENT], TOOLS)[:2] == ("Landing gear deployed.", None)
+        assert model.generate([USER, {"role": "tool", "content": ""}], TOOLS)[:2] == ("", None)
     assert model.generate([USER], TOOLS, "none")[:2] == (fallback, None)
     assert model.generate([GAME_EVENT], TOOLS)[:2] == (fallback, None)
     factory.assert_not_called()
