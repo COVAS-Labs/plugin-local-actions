@@ -1,6 +1,9 @@
 {
   "version": "top2-dsl-v2",
-  "model_sha256": "260885d1bffc4e881077c61c181a020e91b635f28f50010982a456f54f41e757",
+  "model_filename": "base-split-q4_k_m.gguf",
+  "model_sha256": "c92a3f6ba92eed5f5ef8f1a138dddc0e459041e42cb3c571aef75756e0a4dc7b",
+  "router_adapter": "router-adapter.gguf",
+  "router_adapter_sha256": "cc77255c31b8af2ee7045e20acacf10c4bd252e75574945d1dcfed99ab1bd386",
   "min_confidence": 0.82,
   "shortlist_limit": 10,
   "embedder": "granite-embedding-97m-q8_0.gguf",

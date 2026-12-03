@@ -37,7 +37,7 @@ def main():
     args = parser.parse_args()
     model = PLUGIN / "model"
     freeze = json.loads((model / "freeze.json").read_text(encoding="utf-8"))
-    qwen = "model-q4_k_m.gguf"
+    qwen_dir = CACHE / "qwen35-router/top2-dsl-v2/dynamic-lora"
     embedder = CACHE / "models/granite-97m-multilingual-r2-gguf" / freeze["embedder_filename"]
     try:
         if args.download_embedder and not embedder.is_file():
@@ -47,7 +47,9 @@ def main():
                 parser.error("--download-embedder requires huggingface_hub")
             embedder = Path(hf_hub_download(freeze["embedder_source"], freeze["embedder_filename"]))
         sources = [
-            (CACHE / "qwen35-router/top2-dsl-v2/fit" / qwen, model / qwen, freeze["model_sha256"]),
+            (qwen_dir / freeze["model_filename"], model / "model-q4_k_m.gguf", freeze["model_sha256"]),
+            (qwen_dir / freeze["router_adapter"], model / freeze["router_adapter"],
+             freeze["router_adapter_sha256"]),
             (embedder, model / freeze["embedder"], freeze["embedder_sha256"]),
         ]
         for source, _, expected in sources:

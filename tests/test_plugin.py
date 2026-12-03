@@ -113,6 +113,7 @@ def test_device_and_model_settings(entrypoint, monkeypatch, tmp_path):
     model_dir.mkdir()
     (model_dir / "model-q4_k_m.gguf").touch()
     (model_dir / "granite-embedding-97m-q8_0.gguf").touch()
+    (model_dir / "router-adapter.gguf").touch()
     assert "model_file" not in fields()
     (model_dir / "alternate.gguf").touch()
     settings = fields()
@@ -142,7 +143,7 @@ def test_device_and_model_settings(entrypoint, monkeypatch, tmp_path):
         for key in ("fallback_response", "tool_result_response", "no_tools_response")
     } == {
         "fallback_response": ("Fallback response", "text"),
-        "tool_result_response": ("Tool completion response (empty = repeat tool result)", "text"),
+        "tool_result_response": ("Tool completion response (empty = generate in-character feedback)", "text"),
         "no_tools_response": ("No-tools response", "text"),
     }
 
@@ -236,6 +237,7 @@ def test_generated_router_outcomes(model_and_router, kind, decision):
     ([USER], None, "none", "..."),
     ([USER], TOOLS, "none", REFUSAL),
     ([USER, TOOL_RESULT], TOOLS, "none", REFUSAL),
+    ([USER, TOOL_RESULT], [], None, "..."),
     ([USER, TOOL_RESULT], TOOLS, None, "done"),
     ([USER, TOOL_RESULT, GAME_EVENT], TOOLS, None, "done"),
     ([USER, TOOL_RESULT, {"role": "system"}, {"role": "user", "content": "  "},
@@ -260,7 +262,7 @@ def test_fallback_without_loading_router(model_and_router, messages, tools, choi
     ({"fallback_response": "", "tool_result_response": 42, "no_tools_response": None},
      ("", "42", "...")),
     ({"fallback_response": "", "tool_result_response": "", "no_tools_response": ""},
-     ("", "Done", "")),
+     ("", "I couldn’t summarize the tool result.", "")),
 ])
 def test_custom_responses(entrypoint, monkeypatch, tmp_path, settings, expected):
     router = Mock()
@@ -271,10 +273,6 @@ def test_custom_responses(entrypoint, monkeypatch, tmp_path, settings, expected)
 
     assert model.generate([USER], [])[:2] == (no_tools, None)
     assert model.generate([USER, TOOL_RESULT, GAME_EVENT], TOOLS)[:2] == (tool_result, None)
-    if settings.get("tool_result_response") == "":
-        multipart = {"role": "tool", "content": [{"type": "text", "text": "Landing gear deployed."}]}
-        assert model.generate([USER, multipart, GAME_EVENT], TOOLS)[:2] == ("Landing gear deployed.", None)
-        assert model.generate([USER, {"role": "tool", "content": ""}], TOOLS)[:2] == ("", None)
     assert model.generate([USER], TOOLS, "none")[:2] == (fallback, None)
     assert model.generate([GAME_EVENT], TOOLS)[:2] == (fallback, None)
     factory.assert_not_called()
@@ -287,6 +285,91 @@ def test_custom_responses(entrypoint, monkeypatch, tmp_path, settings, expected)
         assert (text, calls) == (fallback, None)
         assert usage.output_chars == len(fallback)
     factory.assert_called_once()
+
+
+PERSONA = {"role": "system", "content": "You are a reserved ship computer."}
+MAP_CALL = {
+    "id": "call_0", "type": "function",
+    "function": {"name": "setMap", "arguments": '{"open": false}'},
+}
+MAP_RESULT = {"role": "tool", "tool_call_id": "call_0", "content": "Map closed."}
+
+
+@pytest.mark.parametrize(("tools", "choice"), [(TOOLS, None), ([], None), (None, None), (TOOLS, "none")])
+def test_blank_response_generates_minimal_feedback(entrypoint, monkeypatch, tmp_path, tools, choice):
+    router = Mock()
+    router.feedback.return_value = "Navigation display secured, Commander."
+    monkeypatch.setattr(entrypoint, "ActionRouter", Mock(return_value=router))
+    model = entrypoint.ActionRouterLLMModel(tmp_path, {"tool_result_response": "  "})
+    other_call = {**MAP_CALL, "id": "other"}
+    other_result = {**MAP_RESULT, "tool_call_id": "other", "content": "Other result."}
+    assistant = {"role": "assistant", "tool_calls": [other_call, MAP_CALL], "content": "Unrelated text"}
+    multipart = {**MAP_RESULT, "content": [{"type": "text", "text": MAP_RESULT["content"]}]}
+    messages = [
+        PERSONA, {"role": "user", "content": "Open the map"},
+        {"role": "assistant", "tool_calls": [MAP_CALL]}, MAP_RESULT,
+        USER, GAME_EVENT, assistant, other_result, multipart, GAME_EVENT,
+    ]
+
+    text, calls, usage = model.generate(messages, tools, choice)
+
+    assert (text, calls) == ("Navigation display secured, Commander.", None)
+    assert usage.output_chars == len(text)
+    router.feedback.assert_called_once_with([
+        PERSONA, USER, {"role": "assistant", "tool_calls": [MAP_CALL]}, MAP_RESULT,
+    ])
+    router.predict.assert_not_called()
+
+
+@pytest.mark.parametrize(("tail", "tools", "expected"), [
+    ([{"role": "assistant", "content": "Already replied."}], TOOLS, REFUSAL),
+    ([USER], [], "..."),
+    ([{"role": "assistant", "tool_calls": [{**MAP_CALL, "id": "other"}]}, MAP_RESULT],
+     TOOLS, "I couldn’t summarize the tool result."),
+    ([USER, MAP_RESULT], TOOLS, "I couldn’t summarize the tool result."),
+    ([{**MAP_RESULT, "content": ""}], TOOLS, "I couldn’t summarize the tool result."),
+])
+def test_blank_response_rejects_stale_or_malformed_results(
+    entrypoint, monkeypatch, tmp_path, tail, tools, expected,
+):
+    factory = Mock()
+    monkeypatch.setattr(entrypoint, "ActionRouter", factory)
+    model = entrypoint.ActionRouterLLMModel(tmp_path, {"tool_result_response": ""})
+    messages = [PERSONA, USER, {"role": "assistant", "tool_calls": [MAP_CALL]}, MAP_RESULT]
+    assert model.generate([*messages, *tail], tools)[:2] == (expected, None)
+    factory.assert_not_called()
+
+
+@pytest.mark.parametrize("feedback", [Mock(side_effect=RuntimeError("native failure")), Mock(return_value=" ")])
+def test_blank_response_falls_back_when_generation_fails(entrypoint, monkeypatch, tmp_path, feedback):
+    router = Mock(feedback=feedback)
+    monkeypatch.setattr(entrypoint, "ActionRouter", Mock(return_value=router))
+    model = entrypoint.ActionRouterLLMModel(tmp_path, {"tool_result_response": ""})
+    messages = [PERSONA, USER, {"role": "assistant", "tool_calls": [MAP_CALL]}, MAP_RESULT]
+    assert model.generate(messages, [])[:2] == ("I couldn’t summarize the tool result.", None)
+    router.predict.assert_not_called()
+
+
+@pytest.mark.parametrize(("model_file", "freeze", "adapter_exists", "uses_adapter"), [
+    ("model-q4_k_m.gguf", {"router_adapter": "router-adapter.gguf"}, True, True),
+    ("model-q4_k_m.gguf", {"router_adapter": "router-adapter.gguf"}, False, None),
+    ("model-q4_k_m.gguf", {}, True, False),
+    ("alternate.gguf", {"router_adapter": "router-adapter.gguf"}, True, False),
+])
+def test_runtime_adapter_only_loaded_with_paired_base(tmp_path, model_file, freeze, adapter_exists, uses_adapter):
+    from router_runtime.engine import _packaged_adapter
+
+    freeze_path = tmp_path / "freeze.json"
+    freeze_path.write_text(json.dumps(freeze), encoding="utf-8")
+    adapter = tmp_path / "router-adapter.gguf"
+    if adapter_exists:
+        adapter.touch()
+    model_path = tmp_path / model_file
+    if uses_adapter is None:
+        with pytest.raises(FileNotFoundError, match="routing adapter"):
+            _packaged_adapter(model_path, freeze_path)
+    else:
+        assert _packaged_adapter(model_path, freeze_path) == (adapter if uses_adapter else None)
 
 
 @pytest.mark.parametrize(("device", "expected_devices", "absolute"), [
@@ -664,8 +747,10 @@ def test_staged_granite_routes_without_legacy_python_packages():
         pytest.skip("Staged Qwen, Granite, and native bridge are required")
 
     probe = """
+import importlib.util
 import sys
 from pathlib import Path
+import json
 
 class BlockLegacyPackages:
     def find_spec(self, fullname, *args):
@@ -674,9 +759,13 @@ class BlockLegacyPackages:
 
 sys.meta_path.insert(0, BlockLegacyPackages())
 import numpy as np
-from router_runtime import ActionRouter
+spec = importlib.util.spec_from_file_location("staged_action_router", "cn-plugin-action-router.py")
+plugin = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(plugin)
 
-model = Path("model")
+model = plugin.ActionRouterLLMModel(Path.cwd(), {
+    "device": "cpu", "n_gpu_layers": 0, "tool_result_response": "",
+})
 tools = [{
     "type": "function",
     "function": {
@@ -689,9 +778,10 @@ tools = [{
         },
     },
 }]
-router = ActionRouter(model / "model-q4_k_m.gguf", "lookup.json",
-                      native_dir="native", freeze_path=model / "freeze.json",
-                      device="cpu", n_gpu_layers=0)
+utterance = {"role": "user", "content": "Open the galaxy map."}
+_, calls, _ = model.generate([utterance], tools)
+assert calls and len(calls) == 1
+router = model._router
 try:
     vectors = router.encoder.encode(["open the galaxy map", "ouvrez la carte galactique"])
     assert vectors.shape == (2, 384) and vectors.dtype == np.float32
@@ -701,9 +791,41 @@ try:
     assert result.decision == {
         "name": "galaxyMapOpenOrClose", "arguments": {"desired_state": "open"},
     }, result
+    if json.loads(Path("model/freeze.json").read_text()).get("router_adapter"):
+        assert router.native.has_adapter
+        call = calls[0].model_dump()
+        messages = [
+            {"role": "system", "content": "You are a reserved starship computer."},
+            utterance,
+            {"role": "assistant", "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": call["id"],
+             "content": "Opening failed: the galaxy map is still closed."},
+        ]
+        reply, feedback_calls, _ = model.generate(messages, [])
+        assert feedback_calls is None
+        assert "closed" in reply.lower() or "fail" in reply.lower(), reply
+        restored = router.predict(tools, "open the galaxy map")
+        assert restored.decision == result.decision, restored
+        assert restored.completion == result.completion, restored
+        assert abs(restored.confidence - result.confidence) < 1e-6, restored
+
+        request = {"role": "user", "content": "Close the galaxy map."}
+        _, close_calls, _ = model.generate([request], tools)
+        assert close_calls and len(close_calls) == 1
+        close_call = close_calls[0].model_dump()
+        reply, feedback_calls, _ = model.generate([
+            {"role": "system", "content": "You are a ship computer. Address the pilot as Commander."},
+            request,
+            {"role": "assistant", "tool_calls": [close_call]},
+            {"role": "tool", "tool_call_id": close_call["id"],
+             "content": "Failed: the galaxy map is still open because navigation is locked."},
+        ], [])
+        assert feedback_calls is None
+        assert "locked" in reply.lower() or "still open" in reply.lower(), reply
+        assert "released" not in reply.lower(), reply
     print(result.decision)
 finally:
-    router.close()
+    model.close()
 """
     completed = subprocess.run(
         [sys.executable, "-c", probe], cwd=PLUGIN_DIR, capture_output=True, text=True, timeout=60,

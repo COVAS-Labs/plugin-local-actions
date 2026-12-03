@@ -75,6 +75,8 @@ FALLBACK_RESPONSE = "im sorry dave i'm afraid i can't do that"
 TOOL_RESULT_RESPONSE = "done"
 NO_TOOLS_RESPONSE = "..."
 MODEL_FILE = "model-q4_k_m.gguf"
+ADAPTER_FILE = "router-adapter.gguf"
+FEEDBACK_FALLBACK = "I couldn’t summarize the tool result."
 DEFAULT_THREADS = max(1, (os.cpu_count() or 4) // 2)
 SYNTHETIC_PREFIXES = (
     "[Game Event,",
@@ -119,25 +121,87 @@ def extract_latest_user_utterance(messages: list[dict]) -> str | None:
     return None
 
 
-def extract_latest_tool_result(messages: list[dict]) -> str | None:
-    for message in reversed(messages):
+def _latest_tool_result_index(messages: list[dict]) -> int | None:
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
         role = message.get("role")
         if role == "tool":
-            return _content_text(message)
+            return index
         if role == "assistant" or (role == "user" and _user_text(message)):
             return None
     return None
 
 
+def extract_latest_tool_result(messages: list[dict]) -> str | None:
+    index = _latest_tool_result_index(messages)
+    return _content_text(messages[index]) if index is not None else None
+
+
 def is_tool_followup(messages: list[dict]) -> bool:
-    return extract_latest_tool_result(messages) is not None
+    return _latest_tool_result_index(messages) is not None
+
+
+def _feedback_messages(messages: list[dict], result_index: int) -> list[dict] | None:
+    result = messages[result_index]
+    call_id = result.get("tool_call_id")
+    content = _content_text(result)
+    if not isinstance(call_id, str) or not call_id.strip() or not content.strip():
+        return None
+
+    for index in range(result_index - 1, -1, -1):
+        message = messages[index]
+        role = message.get("role")
+        if role == "user" and _user_text(message):
+            return None
+        if role == "assistant":
+            break
+    else:
+        return None
+
+    calls = message.get("tool_calls")
+    if not isinstance(calls, list):
+        return None
+    matches = [call for call in calls if isinstance(call, dict) and call.get("id") == call_id]
+    if len(matches) != 1:
+        return None
+    function = matches[0].get("function")
+    if not isinstance(function, dict):
+        return None
+    name, arguments = function.get("name"), function.get("arguments")
+    if not isinstance(name, str) or not name.strip() or not isinstance(arguments, str):
+        return None
+    try:
+        if not isinstance(json.loads(arguments), dict):
+            return None
+    except ValueError:
+        return None
+
+    preceding = messages[:index]
+    user = extract_latest_user_utterance(preceding)
+    system = next(
+        (text for item in preceding if item.get("role") == "system"
+         and (text := _content_text(item).strip())),
+        None,
+    )
+    if not user or not system:
+        return None
+
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+        {"role": "assistant", "tool_calls": [{
+            "id": call_id, "type": "function", "function": {"name": name, "arguments": arguments},
+        }]},
+        {"role": "tool", "tool_call_id": call_id, "content": content},
+    ]
 
 
 def _discover_model_files(model_dir: Path) -> list[str]:
     try:
         return sorted(
             path.name for path in model_dir.iterdir()
-            if path.name != DEFAULT_EMBEDDER and path.suffix.lower() == ".gguf" and path.is_file()
+            if path.name not in (DEFAULT_EMBEDDER, ADAPTER_FILE)
+            and path.suffix.lower() == ".gguf" and path.is_file()
         )
     except OSError:
         return []
@@ -217,6 +281,8 @@ class ActionRouterLLMModel(LLMModel):
 
         model_dir = self.plugin_dir / "model"
         model_path = model_dir / Path(str(settings.get("model_file") or MODEL_FILE)).name
+        if model_path.name == ADAPTER_FILE:
+            model_path = model_dir / MODEL_FILE
         if not model_path.is_file():
             model_files = _discover_model_files(model_dir)
             if len(model_files) == 1:
@@ -270,14 +336,19 @@ class ActionRouterLLMModel(LLMModel):
         tool_choice: Any = None,
     ) -> tuple[str | None, List[Any] | None, ModelUsageStats]:
         started_at = perf_counter()
+        if not self.tool_result_response.strip():
+            result_index = _latest_tool_result_index(messages)
+            if result_index is not None:
+                feedback = _feedback_messages(messages, result_index)
+                if feedback is not None or (tools and tool_choice != "none"):
+                    response = self._generate_feedback(feedback)
+                    return response, None, self._usage(started_at, response)
         if not tools:
             return self.no_tools_response, None, self._usage(started_at, self.no_tools_response)
         if tool_choice == "none":
             return self.fallback_response, None, self._usage(started_at, self.fallback_response)
-        tool_result = extract_latest_tool_result(messages)
-        if tool_result is not None:
-            response = self.tool_result_response if self.tool_result_response.strip() else tool_result
-            return response, None, self._usage(started_at, response)
+        if is_tool_followup(messages):
+            return self.tool_result_response, None, self._usage(started_at, self.tool_result_response)
 
         utterance = extract_latest_user_utterance(messages)
         if not utterance:
@@ -302,6 +373,19 @@ class ActionRouterLLMModel(LLMModel):
             log("debug", f"Action Router returned fallback (stage={result.stage})")
         usage = self._usage(started_at, self.fallback_response, result.prompt_tokens, result.output_tokens)
         return self.fallback_response, None, usage
+
+    def _generate_feedback(self, messages: list[dict] | None) -> str:
+        if messages is not None:
+            try:
+                with self._lock:
+                    if self._router is None:
+                        self._router = self._load_router()
+                    response = self._router.feedback(messages)
+                if isinstance(response, str) and response.strip():
+                    return response
+            except Exception as exc:
+                log("debug", f"Action Router could not generate tool feedback: {exc}")
+        return FEEDBACK_FALLBACK
 
     def close(self) -> None:
         with self._lock:
@@ -366,7 +450,7 @@ class ActionRouterPlugin(PluginBase):
                 )
                 for key, label, default in (
                     ("fallback_response", "Fallback response", FALLBACK_RESPONSE),
-                    ("tool_result_response", "Tool completion response (empty = repeat tool result)", TOOL_RESULT_RESPONSE),
+                    ("tool_result_response", "Tool completion response (empty = generate in-character feedback)", TOOL_RESULT_RESPONSE),
                     ("no_tools_response", "No-tools response", NO_TOOLS_RESPONSE),
                 )
             ]),

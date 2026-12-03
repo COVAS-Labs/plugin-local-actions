@@ -21,7 +21,8 @@ cmake --build "$build_dir" --config Release --parallel
 cmake --install "$build_dir" --config Release
 
 files=(cn-plugin-action-router.py manifest.json __init__.py lookup.json requirements.txt
-       model/freeze.json model/model-q4_k_m.gguf model/granite-embedding-97m-q8_0.gguf)
+       model/freeze.json model/model-q4_k_m.gguf model/router-adapter.gguf
+       model/granite-embedding-97m-q8_0.gguf)
 directories=(router_runtime native)
 for file in "${files[@]}"; do
     [[ -f "$file" ]] || { echo "Missing file: $file" >&2; exit 1; }

@@ -102,7 +102,7 @@ def list_devices(native_dir: str | Path) -> list[tuple[str, str, int]]:
 
 class NativeBridge:
     def __init__(self, model_path, native_dir, threads=4, n_gpu_layers=-1, device="auto",
-                 n_ctx=4096, verbose=False):
+                 n_ctx=4096, verbose=False, *, adapter_path=None):
         self.lib = _library(native_dir)
         self.n_ctx = n_ctx if n_ctx > 0 else 4096
         self.position = 0
@@ -114,6 +114,22 @@ class NativeBridge:
         if not self.ctx:
             self.close()
             raise RuntimeError(f"Failed to load Qwen GGUF on {device}")
+        self.has_adapter = adapter_path is not None
+        if self.has_adapter:
+            try:
+                ptr = C.c_void_p
+                self.lib.router_load_adapter.argtypes = [ptr, C.c_char_p]
+                self.lib.router_load_adapter.restype = C.c_bool
+                self.lib.router_use_adapter.argtypes = [ptr, C.c_bool]
+                self.lib.router_use_adapter.restype = C.c_bool
+                self.lib.router_greedy.argtypes = [ptr]
+                self.lib.router_greedy.restype = C.c_int
+                path = Path(adapter_path).resolve()
+                if not self.lib.router_load_adapter(self.ctx, str(path).encode("utf-8")):
+                    raise RuntimeError(f"Could not attach the routing adapter {path}")
+            except BaseException:
+                self.close()
+                raise
 
     def close(self):
         if self.ctx:
@@ -158,6 +174,41 @@ class NativeBridge:
         self.position = 0
         self.decode(self.tokens(prompt), output=1)
 
+    def feedback(self, prompt, limit=64):
+        if not self.ctx or not self.has_adapter:
+            raise RuntimeError("Character feedback requires the base Qwen model and routing adapter")
+        tokens = self.tokens(prompt)
+        limit = min(limit, self.n_ctx - len(tokens))
+        if limit < 1:
+            raise ValueError("No context space for a tool reply")
+        if not self.lib.router_use_adapter(self.ctx, False):
+            raise RuntimeError("Could not disable the routing adapter")
+        try:
+            self.position = 0
+            self.decode(tokens, output=1)
+            pieces = []
+            for _ in range(limit):
+                token = self.lib.router_greedy(self.ctx)
+                if token < 0:
+                    raise RuntimeError("No next token for the tool reply")
+                if self.lib.router_eog(self.ctx, token):
+                    return b"".join(pieces).decode("utf-8", "replace")
+                pieces.append(self.piece(token))
+                self.decode(np.array([token], np.int32), output=1)
+            raise RuntimeError("Tool reply exhausted its token budget")
+        finally:
+            self.position = 0
+            if not self.lib.router_use_adapter(self.ctx, True):
+                self.close()
+                raise RuntimeError("Could not restore the routing adapter")
+
+    def piece(self, token):
+        piece = C.create_string_buffer(1024)
+        length = self.lib.router_piece(self.ctx, token, piece, len(piece))
+        if length < 0:
+            raise RuntimeError("Token piece exceeded buffer")
+        return piece.raw[:length]
+
     def compile(self, tools):
         if not self.ctx:
             raise RuntimeError("The native router is closed")
@@ -185,11 +236,7 @@ class NativeBridge:
                 raise RuntimeError("No grammar-valid next token")
             if self.lib.router_eog(self.ctx, token):
                 return Generation(b"".join(pieces).decode(), pieces, ids, samples, count, eos=sample)
-            piece = C.create_string_buffer(1024)
-            length = self.lib.router_piece(self.ctx, token, piece, len(piece))
-            if length < 0:
-                raise RuntimeError("Token piece exceeded buffer")
-            chunk = piece.raw[:length]
+            chunk = self.piece(token)
             pieces.append(chunk)
             ids.append(token)
             samples.append(sample)

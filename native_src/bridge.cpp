@@ -21,6 +21,7 @@
 struct Router {
     llama_model *model = nullptr;
     llama_context *context = nullptr;
+    llama_adapter_lora *adapter = nullptr;
     llama_batch batch = {};
     int n_ctx = 0;
 
@@ -164,6 +165,25 @@ ROUTER_API Router *router_open(const char *path, const char *backends, int threa
 
 ROUTER_API void router_close(Router *router) { delete router; }
 
+ROUTER_API bool router_use_adapter(Router *router, bool enabled) {
+    if (enabled && !router->adapter) return false;
+    float scale = 1.0f;
+    if (llama_set_adapters_lora(router->context, enabled ? &router->adapter : nullptr,
+                                enabled ? 1 : 0, enabled ? &scale : nullptr) != 0) {
+        return false;
+    }
+    // Both attention and recurrent state depend on which weights produced them.
+    llama_memory_clear(llama_get_memory(router->context), true);
+    return true;
+}
+
+ROUTER_API bool router_load_adapter(Router *router, const char *path) {
+    if (router->adapter) return false;
+    // The model owns the adapter and frees it after the context is destroyed.
+    router->adapter = llama_adapter_lora_init(router->model, path);
+    return router_use_adapter(router, true);
+}
+
 ROUTER_API int router_tokenize(Router *router, const char *text, int length, int *tokens, int capacity) {
     return llama_tokenize(llama_model_get_vocab(router->model), text, length, tokens, capacity, false, true);
 }
@@ -196,6 +216,14 @@ ROUTER_API int router_decode(Router *router, const int *tokens, int count, int p
 
 ROUTER_API const float *router_hidden(Router *router) {
     return llama_get_embeddings_nextn_ith(router->context, -1);
+}
+
+ROUTER_API int router_greedy(Router *router) {
+    const auto *logits = llama_get_logits_ith(router->context, -1);
+    if (!logits) return -1;
+    const auto n = llama_vocab_n_tokens(llama_model_get_vocab(router->model));
+    const auto *best = std::max_element(logits, logits + n);
+    return std::isfinite(*best) ? static_cast<int>(best - logits) : -1;
 }
 
 ROUTER_API bool router_compile(Router *router, const char *grammar) {
