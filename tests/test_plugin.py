@@ -141,7 +141,7 @@ def test_device_and_model_settings(entrypoint, monkeypatch, tmp_path):
         for key in ("fallback_response", "tool_result_response", "no_tools_response")
     } == {
         "fallback_response": ("Fallback response", "text"),
-        "tool_result_response": ("Tool completion response", "text"),
+        "tool_result_response": ("Tool completion response (empty = repeat tool result)", "text"),
         "no_tools_response": ("No-tools response", "text"),
     }
 
