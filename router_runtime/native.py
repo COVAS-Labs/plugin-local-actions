@@ -3,6 +3,7 @@ import ctypes as C
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 
@@ -60,6 +61,15 @@ def _library(native_dir):
         }
         for name, (result, *args) in specs.items():
             symbol = getattr(lib, "router_" + name)
+            symbol.restype, symbol.argtypes = result, args
+        embedder_specs = {
+            "embedder_open": (ptr, string, string, integer, integer, string, integer, integer),
+            "embedder_close": (None, ptr),
+            "embedder_dim": (integer, ptr),
+            "embedder_encode": (integer, ptr, string, integer, C.POINTER(C.c_float), integer),
+        }
+        for name, (result, *args) in embedder_specs.items():
+            symbol = getattr(lib, name)
             symbol.restype, symbol.argtypes = result, args
     except (OSError, AttributeError):
         if dll_directory is not None:
@@ -188,3 +198,60 @@ class NativeBridge:
             if count == limit:
                 raise RuntimeError("Constrained generation exhausted token limit before EOS")
             self.decode(np.array([token], np.int32), output=1)
+
+
+class NativeEmbedder:
+    _CACHE_LIMIT = 4096
+
+    def __init__(self, model_path, native_dir, threads=4, n_gpu_layers=0, device="cpu",
+                 n_ctx=512, verbose=False):
+        self._lock = Lock()
+        self._cache: dict[str, np.ndarray] = {}
+        self.lib = _library(native_dir)
+        self.ctx = self.lib.embedder_open(
+            str(Path(model_path).resolve()).encode("utf-8"),
+            str(Path(native_dir).resolve()).encode("utf-8"),
+            threads, n_gpu_layers, device.encode("utf-8"), n_ctx, int(verbose),
+        )
+        self.dim = self.lib.embedder_dim(self.ctx) if self.ctx else 0
+        if self.dim <= 0:
+            self.close()
+            raise RuntimeError(f"Failed to load embedding GGUF {model_path} on {device}")
+
+    def encode(self, texts: list[str]) -> np.ndarray:
+        out = np.empty((len(texts), self.dim), dtype=np.float32)
+        with self._lock:
+            if not self.ctx:
+                raise RuntimeError("The native embedder is closed")
+            for index, text in enumerate(texts):
+                vector = self._cache.get(text)
+                if vector is None:
+                    raw = text.encode("utf-8")
+                    vector = np.empty(self.dim, dtype=np.float32)
+                    size = self.lib.embedder_encode(
+                        self.ctx, raw, len(raw), vector.ctypes.data_as(C.POINTER(C.c_float)), self.dim,
+                    )
+                    if size != self.dim:
+                        raise RuntimeError(f"Native embedding failed ({size})")
+                    # The bridge L2-normalizes each vector before returning it.
+                    if len(self._cache) >= self._CACHE_LIMIT:
+                        del self._cache[next(iter(self._cache))]
+                    self._cache[text] = vector
+                out[index] = vector
+        return out
+
+    def close(self):
+        with self._lock:
+            if self.ctx:
+                self.lib.embedder_close(self.ctx)
+                self.ctx = None
+            self._cache.clear()
+            if self.lib.dll_directory is not None:
+                self.lib.dll_directory.close()
+                self.lib.dll_directory = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()

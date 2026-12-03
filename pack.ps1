@@ -30,17 +30,10 @@ try {
     & cmake --install $buildDir --config Release
     if ($LASTEXITCODE -ne 0) { throw "CMake install failed ($LASTEXITCODE)" }
 
-    if ($env:SKIP_PIP -ne '1') {
-        if (Test-Path -LiteralPath './deps') {
-            Remove-Item -LiteralPath './deps' -Recurse -Force
-        }
-        & python -m pip install --no-deps --upgrade --target ./deps -r requirements.txt
-        if ($LASTEXITCODE -ne 0) { throw "pip install failed ($LASTEXITCODE)" }
-    }
-
     $files = @('cn-plugin-action-router.py', 'manifest.json', '__init__.py', 'lookup.json', 'requirements.txt')
-    $directories = @('router_runtime', 'model', 'native', 'deps')
-    foreach ($file in $files) {
+    $modelFiles = @('model/freeze.json', 'model/model-q4_k_m.gguf', 'model/granite-embedding-97m-q8_0.gguf')
+    $directories = @('router_runtime', 'native')
+    foreach ($file in ($files + $modelFiles)) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing file: $file" }
     }
     foreach ($directory in $directories) {
@@ -48,8 +41,32 @@ try {
     }
 
     New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
-    Compress-Archive -LiteralPath ($files + $directories) -CompressionLevel Fastest -Force `
-        -DestinationPath 'dist/cn-plugin-action-router.zip'
+    $archivePath = Join-Path $PWD 'dist/cn-plugin-action-router.zip'
+    if (Test-Path -LiteralPath $archivePath) {
+        Remove-Item -LiteralPath $archivePath -Force
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::Open($archivePath, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $runtimeFiles = Get-ChildItem -LiteralPath $directories -File -Recurse |
+            Where-Object { $_.Extension -ne '.pyc' -and $_.FullName -notmatch '[\\/](?:__pycache__|\.pytest_cache|\.cache)[\\/]' }
+        $entries = $files + $modelFiles + @($runtimeFiles | ForEach-Object {
+            [System.IO.Path]::GetRelativePath($PWD.Path, $_.FullName).Replace('\', '/')
+        })
+        foreach ($file in $entries) {
+            $compression = if ($file.EndsWith('.gguf')) {
+                [System.IO.Compression.CompressionLevel]::NoCompression
+            } else {
+                [System.IO.Compression.CompressionLevel]::Fastest
+            }
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $archive, (Join-Path $PWD $file), $file, $compression
+            ) | Out-Null
+        }
+    }
+    finally {
+        $archive.Dispose()
+    }
 }
 finally {
     Pop-Location

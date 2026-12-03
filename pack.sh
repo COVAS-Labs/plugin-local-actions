@@ -20,13 +20,9 @@ cmake -S native_src -B "$build_dir" "${generator[@]}" \
 cmake --build "$build_dir" --config Release --parallel
 cmake --install "$build_dir" --config Release
 
-if [[ "${SKIP_PIP:-0}" != 1 ]]; then
-    rm -rf -- ./deps
-    python3 -m pip install --no-deps --upgrade --target ./deps -r requirements.txt
-fi
-
-files=(cn-plugin-action-router.py manifest.json __init__.py lookup.json requirements.txt)
-directories=(router_runtime model native deps)
+files=(cn-plugin-action-router.py manifest.json __init__.py lookup.json requirements.txt
+       model/freeze.json model/model-q4_k_m.gguf model/granite-embedding-97m-q8_0.gguf)
+directories=(router_runtime native)
 for file in "${files[@]}"; do
     [[ -f "$file" ]] || { echo "Missing file: $file" >&2; exit 1; }
 done
@@ -37,5 +33,5 @@ done
 mkdir -p dist
 archive=dist/cn-plugin-action-router.zip
 rm -f -- "$archive"
-zip -r -n .gguf:.safetensors "$archive" "${files[@]}" "${directories[@]}" \
+zip -r -n .gguf "$archive" "${files[@]}" "${directories[@]}" \
     -x '*/__pycache__/*' '*.pyc' '*/.pytest_cache/*' '*/.cache/*'

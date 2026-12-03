@@ -1,2 +1,1 @@
-safetensors>=0.4.3
-tokenizers==0.20.3
+# No extra Python dependencies. Qwen and Granite run via bundled llama.cpp.

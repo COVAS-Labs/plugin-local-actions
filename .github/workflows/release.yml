@@ -59,7 +59,7 @@ jobs:
           import shutil
           import tempfile
           from pathlib import Path
-          from huggingface_hub import hf_hub_download, snapshot_download
+          from huggingface_hub import hf_hub_download
 
           repo = os.environ.get("QWEN_ROUTER_HF_REPO")
           revision = os.environ.get("QWEN_ROUTER_HF_REVISION") or None
@@ -76,18 +76,14 @@ jobs:
               if digest != freeze["model_sha256"]:
                   raise SystemExit("model-q4_k_m.gguf: digest does not match model/freeze.json")
               shutil.move(source, model / "model-q4_k_m.gguf")
-              encoder = snapshot_download(
-                  "minishlab/potion-multilingual-128M",
-                  revision="73908c3438cf03b6a01bcb9611d62b23d0726f08",
-                  local_dir=Path(work) / "potion-multi-128m",
-                  allow_patterns=["config.json", "model.safetensors", "tokenizer.json"],
+              encoder = hf_hub_download(
+                  freeze["embedder_source"], freeze["embedder_filename"], local_dir=work
               )
-              shutil.copytree(
-                  encoder,
-                  model / "potion-multi-128m",
-                  ignore=shutil.ignore_patterns(".cache"),
-                  dirs_exist_ok=True,
-              )
+              with open(encoder, "rb") as artifact:
+                  digest = hashlib.file_digest(artifact, "sha256").hexdigest()
+              if digest != freeze["embedder_sha256"]:
+                  raise SystemExit(f'{freeze["embedder"]}: digest does not match model/freeze.json')
+              shutil.move(encoder, model / freeze["embedder"])
           PY
 
       - name: Package Linux plugin

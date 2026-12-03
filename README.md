@@ -38,8 +38,12 @@ list. With **Vulkan auto**, the **Vulkan visible devices** field sets
 set the environment variable before launching COVAS:NEXT so it also applies during
 device discovery.
 
-The default GGUF is `model/model-q4_k_m.gguf`. If you stage multiple compatible
-GGUF files in `model/`, restart COVAS:NEXT to expose the **Model file** picker.
+The default Qwen model is `model/model-q4_k_m.gguf`. If you stage multiple
+compatible Qwen GGUF files in `model/`, restart COVAS:NEXT to expose the
+**Model file** picker. Retrieval uses Granite Embedding 97M Multilingual R2
+Q8_0 (`model/granite-embedding-97m-q8_0.gguf`) on the CPU. Both models run
+through the bundled llama.cpp bridge and require no extra Python packages.
+The two GGUF files total 662 MB (632 MiB).
 
 ## Lookup examples
 
@@ -75,10 +79,10 @@ near misses, including cases where the tool is unavailable.
 ## Local development and packaging
 
 From `plugin-action-router/`, run `uv run --locked python scripts/stage_local_assets.py`
-to verify and stage the locally cached GGUF and encoder. Use
-`--download-potion` to fetch missing encoder files or `--symlink` to link verified
+to verify and stage the locally cached Qwen and Granite GGUF files. Use
+`--download-embedder` with `huggingface_hub` installed to fetch the missing Granite GGUF or `--symlink` to link verified
 local assets during development.
 
 Run `./pack.sh` on Linux or `./pack.ps1` in PowerShell on Windows to build the
-native bridge, bundle dependencies, and create `dist/cn-plugin-action-router.zip`.
+native bridge, bundle the models, and create `dist/cn-plugin-action-router.zip`.
 Use the package for the platform running COVAS:NEXT.

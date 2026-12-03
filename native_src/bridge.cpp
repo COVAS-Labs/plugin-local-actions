@@ -39,6 +39,22 @@ struct Router {
     }
 };
 
+struct Embedder {
+    llama_model *model = nullptr;
+    llama_context *context = nullptr;
+    llama_batch batch = {};
+    int n_ctx = 0;
+    int n_embd = 0;
+    bool encoder_only = false;
+    std::vector<llama_token> tokens;
+
+    ~Embedder() {
+        llama_batch_free(batch);
+        if (context) llama_free(context);
+        if (model) llama_model_free(model);
+    }
+};
+
 namespace {
 
 std::atomic<bool> backend_verbose{false};
@@ -321,5 +337,109 @@ ROUTER_API bool router_allows(Router *router, const char *grammar, const char *t
         llama_sampler_accept(router->active, candidate.id);
     }
     return true;
+}
+
+ROUTER_API Embedder *embedder_open(const char *path, const char *backends, int threads,
+                                   int n_gpu_layers, const char *device_name, int n_ctx, int verbose) {
+    router_init_backends(backends, verbose);
+    n_ctx = n_ctx > 0 ? n_ctx : 512;
+    threads = threads > 0 ? threads : 4;
+    const std::string device = device_name && device_name[0] ? device_name : "cpu";
+
+    auto emb = std::make_unique<Embedder>();
+    emb->n_ctx = n_ctx;
+    auto model_params = llama_model_default_params();
+    ggml_backend_dev_t devices[] = {nullptr, nullptr};
+    if (device != "cpu" && n_gpu_layers != 0) {
+        if (device == "auto" || device == "vulkan") {
+            devices[0] = first_vulkan_device(device == "auto");
+            if (!devices[0] && device == "vulkan") {
+                devices[0] = ggml_backend_dev_by_name("Vulkan0");
+            }
+        } else {
+            devices[0] = ggml_backend_dev_by_name(device.c_str());
+        }
+        if (!devices[0] && device != "auto") {
+            std::fprintf(stderr, "Action Router embedder: device '%s' was not found.\n", device.c_str());
+            return nullptr;
+        }
+    }
+    model_params.devices = devices;
+    model_params.n_gpu_layers = devices[0] ? (n_gpu_layers < 0 ? 999 : n_gpu_layers) : 0;
+    emb->model = llama_model_load_from_file(path, model_params);
+    if (!emb->model) return nullptr;
+    emb->n_embd = llama_model_n_embd_out(emb->model);
+    if (emb->n_embd <= 0) return nullptr;
+    emb->encoder_only = llama_model_has_encoder(emb->model) && !llama_model_has_decoder(emb->model);
+
+    auto params = llama_context_default_params();
+    params.n_ctx = n_ctx;
+    params.n_batch = n_ctx;
+    params.n_ubatch = n_ctx;
+    params.n_threads = threads;
+    params.n_threads_batch = threads;
+    params.embeddings = true;
+    params.pooling_type = LLAMA_POOLING_TYPE_UNSPECIFIED;
+    emb->context = llama_init_from_model(emb->model, params);
+    if (!emb->context) return nullptr;
+    emb->batch = llama_batch_init(n_ctx, 0, 1);
+    return emb.release();
+}
+
+ROUTER_API void embedder_close(Embedder *emb) { delete emb; }
+
+ROUTER_API int embedder_dim(Embedder *emb) {
+    return emb ? emb->n_embd : 0;
+}
+
+ROUTER_API int embedder_encode(Embedder *emb, const char *text, int length, float *out, int capacity) {
+    if (!emb || !out || capacity < emb->n_embd) return -1;
+    const auto *vocab = llama_model_get_vocab(emb->model);
+    int cap = std::max(length + 8, 32);
+    emb->tokens.resize(cap);
+    int n_tok = llama_tokenize(vocab, text, length, emb->tokens.data(), cap, true, false);
+    if (n_tok < 0) {
+        cap = -n_tok + 4;
+        emb->tokens.resize(cap);
+        n_tok = llama_tokenize(vocab, text, length, emb->tokens.data(), cap, true, false);
+    }
+    if (n_tok <= 0) return -2;
+    if (n_tok > emb->n_ctx) {
+        n_tok = emb->n_ctx;
+        const llama_token eos = llama_vocab_eos(vocab);
+        if (eos != LLAMA_TOKEN_NULL) emb->tokens[n_tok - 1] = eos;
+    }
+
+    auto *mem = llama_get_memory(emb->context);
+    if (mem) llama_memory_clear(mem, false);
+
+    auto &batch = emb->batch;
+    batch.n_tokens = n_tok;
+    for (int i = 0; i < n_tok; ++i) {
+        batch.token[i] = emb->tokens[i];
+        batch.pos[i] = i;
+        batch.n_seq_id[i] = 1;
+        batch.seq_id[i][0] = 0;
+        batch.logits[i] = 1;
+    }
+
+    const int rc = emb->encoder_only
+        ? llama_encode(emb->context, batch)
+        : llama_decode(emb->context, batch);
+    if (rc != 0) return -3;
+
+    const float *src = llama_get_embeddings_seq(emb->context, 0);
+    if (!src) src = llama_get_embeddings_ith(emb->context, 0);
+    if (!src) return -4;
+
+    double norm_sq = 0.0;
+    for (int i = 0; i < emb->n_embd; ++i) {
+        norm_sq += static_cast<double>(src[i]) * static_cast<double>(src[i]);
+    }
+    const double inv_norm = norm_sq > 1e-24 ? (1.0 / std::sqrt(norm_sq)) : 0.0;
+    for (int i = 0; i < emb->n_embd; ++i) {
+        out[i] = static_cast<float>(src[i] * inv_norm);
+    }
+    return emb->n_embd;
 }
 }

@@ -59,13 +59,13 @@ from lib.PluginSettingDefinitions import (
 PLUGIN_DIR = Path(__file__).absolute().parent
 
 if __package__:
-    from .router_runtime.engine import ActionRouter
+    from .router_runtime.engine import ActionRouter, DEFAULT_EMBEDDER
     from .router_runtime.head import DEFAULT_MIN_CONFIDENCE
     from .router_runtime.native import list_devices
 else:
     sys.path.insert(0, str(PLUGIN_DIR))
     try:
-        from router_runtime.engine import ActionRouter
+        from router_runtime.engine import ActionRouter, DEFAULT_EMBEDDER
         from router_runtime.head import DEFAULT_MIN_CONFIDENCE
         from router_runtime.native import list_devices
     finally:
@@ -137,7 +137,7 @@ def _discover_model_files(model_dir: Path) -> list[str]:
     try:
         return sorted(
             path.name for path in model_dir.iterdir()
-            if path.suffix.lower() == ".gguf" and path.is_file()
+            if path.name != DEFAULT_EMBEDDER and path.suffix.lower() == ".gguf" and path.is_file()
         )
     except OSError:
         return []
@@ -226,7 +226,7 @@ class ActionRouterLLMModel(LLMModel):
         return ActionRouter(
             model_path=model_path,
             lookup_path=self.plugin_dir / str(settings.get("lookup_file") or "lookup.json"),
-            encoder_dir=model_dir / "potion-multi-128m",
+            embedder_path=model_dir / DEFAULT_EMBEDDER,
             native_dir=self.plugin_dir / "native",
             freeze_path=model_dir / "freeze.json",
             min_confidence=min_confidence,

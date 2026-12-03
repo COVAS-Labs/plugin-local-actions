@@ -10,7 +10,7 @@ from typing import Any, Literal
 from .codec import parse, prompt, schemas
 from .head import DEFAULT_MIN_CONFIDENCE, abort_checker, call_confidence
 from .native import NativeBridge
-from .retrieval import Retriever, StaticEncoder, load_lookup_json
+from .retrieval import DEFAULT_EMBEDDER, Retriever, load_encoder, load_lookup_json
 
 
 @dataclass
@@ -41,18 +41,29 @@ def _resolve_min_confidence(freeze_path, min_confidence) -> float:
 
 
 class ActionRouter:
-    def __init__(self, model_path, lookup_path, encoder_dir, native_dir,
-                 freeze_path=None, *, min_confidence=None, device="auto",
+    def __init__(self, model_path, lookup_path, encoder_dir=None, native_dir=None,
+                 freeze_path=None, *, embedder_path=None, min_confidence=None, device="auto",
                  n_gpu_layers=-1, n_threads=4, n_ctx=4096, shortlist_limit=10,
                  exclude_exact=False, verbose=False):
         self.min_confidence = _resolve_min_confidence(freeze_path, min_confidence)
-        self.retriever = Retriever(load_lookup_json(lookup_path), StaticEncoder.load(encoder_dir))
+        if embedder_path is None:
+            embedder_path = encoder_dir if encoder_dir is not None else Path(model_path).parent / DEFAULT_EMBEDDER
+        if native_dir is None:
+            native_dir = Path(__file__).resolve().parents[1] / "native"
+        supports = load_lookup_json(lookup_path)
         self.shortlist_limit = shortlist_limit
         self.exclude_exact = exclude_exact
         self._lock = Lock()
-        self.native = NativeBridge(model_path, native_dir, threads=n_threads,
-                                   n_gpu_layers=n_gpu_layers, device=device, n_ctx=n_ctx,
-                                   verbose=verbose)
+        self.encoder = load_encoder(embedder_path, native_dir=native_dir, threads=n_threads,
+                                    device="cpu", verbose=verbose)
+        try:
+            self.retriever = Retriever(supports, self.encoder)
+            self.native = NativeBridge(model_path, native_dir, threads=n_threads,
+                                       n_gpu_layers=n_gpu_layers, device=device, n_ctx=n_ctx,
+                                       verbose=verbose)
+        except BaseException:
+            self._close_encoder()
+            raise
 
     def predict(self, tools: list[dict[str, Any]], utterance: str) -> RouteResult:
         started = perf_counter()
@@ -97,6 +108,14 @@ class ActionRouter:
 
         return finish("accepted", decision, confidence, completion, output_tokens)
 
+    def _close_encoder(self):
+        close = getattr(self.encoder, "close", None)
+        if callable(close):
+            close()
+
     def close(self):
         with self._lock:
-            self.native.close()
+            try:
+                self.native.close()
+            finally:
+                self._close_encoder()

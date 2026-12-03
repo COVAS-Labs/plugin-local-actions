@@ -1,4 +1,4 @@
-"""Entrypoint and host integration tests that need no native assets."""
+"""Plugin and runtime tests, including a smoke test with staged native assets."""
 
 import importlib.util
 import json
@@ -112,6 +112,7 @@ def test_device_and_model_settings(entrypoint, monkeypatch, tmp_path):
     model_dir = tmp_path / "model"
     model_dir.mkdir()
     (model_dir / "model-q4_k_m.gguf").touch()
+    (model_dir / "granite-embedding-97m-q8_0.gguf").touch()
     assert "model_file" not in fields()
     (model_dir / "alternate.gguf").touch()
     settings = fields()
@@ -308,7 +309,7 @@ def test_runtime_paths_and_vulkan_environment(entrypoint, monkeypatch, tmp_path,
         assert settings["model_path"] == tmp_path / "model/alternate.gguf"
         assert "head_path" not in settings
         assert settings["lookup_path"] == tmp_path / lookup
-        assert settings["encoder_dir"] == tmp_path / "model/potion-multi-128m"
+        assert settings["embedder_path"] == tmp_path / "model/granite-embedding-97m-q8_0.gguf"
         assert settings["freeze_path"] == tmp_path / "model/freeze.json"
         assert settings["native_dir"] == tmp_path / "native"
         assert settings["min_confidence"] == pytest.approx(0.82)
@@ -615,3 +616,96 @@ def test_retriever_allows_exact_override_by_default():
 
     _, nbs_eval = ret.select("Wazzup!", TOOLS, limit=10, exclude_exact=True)
     assert all(nb.utterance != "wazzup" for nb in nbs_eval)
+
+
+def test_router_owns_native_embedder_after_retriever_replacement(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(PLUGIN_DIR))
+    import numpy as np
+    from router_runtime import engine, native
+
+    def encode(ctx, raw, length, out, capacity):
+        assert (ctx, raw, length, capacity) == (1, "café".encode(), 5, 2)
+        out[0], out[1] = 0.6, 0.8
+        return capacity
+
+    library = Mock(dll_directory=None)
+    library.embedder_open.return_value = 1
+    library.embedder_dim.return_value = 2
+    library.embedder_encode.side_effect = encode
+    monkeypatch.setattr(native, "_library", lambda _: library)
+    bridge = Mock()
+    monkeypatch.setattr(engine, "NativeBridge", Mock(return_value=bridge))
+    (tmp_path / "granite-embedding-97m-q8_0.gguf").touch()
+    lookup = tmp_path / "lookup.json"
+    lookup.write_text(json.dumps([{"utterance": "café", "decision": None}]), encoding="utf-8")
+
+    router = engine.ActionRouter(tmp_path / "qwen.gguf", lookup, native_dir=tmp_path, device="vulkan")
+    try:
+        assert router.retriever.encoder is router.encoder
+        assert library.embedder_open.call_args.args[2:] == (4, 0, b"cpu", 512, 0)
+        vectors = router.encoder.encode(["café", "café"])
+        assert vectors.shape == (2, 2) and vectors.dtype == np.float32
+        assert np.allclose(vectors, [[0.6, 0.8], [0.6, 0.8]])
+        assert router.encoder.encode([]).shape == (0, 2)
+        library.embedder_encode.assert_called_once()
+        replacement = Mock()
+        router.retriever = replacement
+    finally:
+        router.close()
+    bridge.close.assert_called_once()
+    library.embedder_close.assert_called_once_with(1)
+    replacement.assert_not_called()
+
+
+def test_staged_granite_routes_without_legacy_python_packages():
+    bridge = "router_bridge.dll" if os.name == "nt" else "librouter_bridge.so"
+    required = ("model/model-q4_k_m.gguf", "model/granite-embedding-97m-q8_0.gguf", f"native/{bridge}")
+    if not all((PLUGIN_DIR / name).is_file() for name in required):
+        pytest.skip("Staged Qwen, Granite, and native bridge are required")
+
+    probe = """
+import sys
+from pathlib import Path
+
+class BlockLegacyPackages:
+    def find_spec(self, fullname, *args):
+        if fullname.split(".")[0] in {"tokenizers", "safetensors"}:
+            raise AssertionError(f"Unexpected runtime import: {fullname}")
+
+sys.meta_path.insert(0, BlockLegacyPackages())
+import numpy as np
+from router_runtime import ActionRouter
+
+model = Path("model")
+tools = [{
+    "type": "function",
+    "function": {
+        "name": "galaxyMapOpenOrClose",
+        "description": "Open or close the galaxy map",
+        "parameters": {
+            "type": "object",
+            "properties": {"desired_state": {"type": "string", "enum": ["open", "close"]}},
+            "required": ["desired_state"],
+        },
+    },
+}]
+router = ActionRouter(model / "model-q4_k_m.gguf", "lookup.json",
+                      native_dir="native", freeze_path=model / "freeze.json",
+                      device="cpu", n_gpu_layers=0)
+try:
+    vectors = router.encoder.encode(["open the galaxy map", "ouvrez la carte galactique"])
+    assert vectors.shape == (2, 384) and vectors.dtype == np.float32
+    assert np.allclose(np.linalg.norm(vectors, axis=1), 1)
+    result = router.predict(tools, "open the galaxy map")
+    assert result.kind == "call", result
+    assert result.decision == {
+        "name": "galaxyMapOpenOrClose", "arguments": {"desired_state": "open"},
+    }, result
+    print(result.decision)
+finally:
+    router.close()
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", probe], cwd=PLUGIN_DIR, capture_output=True, text=True, timeout=60,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr

@@ -1,15 +1,21 @@
-"""Potion embeddings and schema-compatible Top-2 support retrieval."""
+"""Embedding-based, schema-compatible Top-2 support retrieval."""
 import json
 import re
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import islice
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
-from tokenizers import Tokenizer
 
 from .codec import dump, encode, normalize_text, parse, schemas
+from .native import NativeEmbedder
+
+if TYPE_CHECKING:
+    from tokenizers import Tokenizer
+
+DEFAULT_EMBEDDER = "granite-embedding-97m-q8_0.gguf"
 
 
 def _read_embeddings(path):
@@ -30,7 +36,7 @@ def _read_embeddings(path):
 
 
 class StaticEncoder:
-    def __init__(self, tokenizer: Tokenizer, embeddings: np.ndarray, metadata: dict):
+    def __init__(self, tokenizer: "Tokenizer", embeddings: np.ndarray, metadata: dict):
         self.metadata = metadata
         self._embeddings = embeddings
         self._tokenizer = tokenizer
@@ -55,6 +61,8 @@ class StaticEncoder:
 
     @classmethod
     def load(cls, encoder_dir: str | Path):
+        from tokenizers import Tokenizer
+
         directory = Path(encoder_dir)
         config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
         path = directory / "model.safetensors"
@@ -76,6 +84,18 @@ class StaticEncoder:
         ):
             raise ValueError(f"Incompatible Potion assets in {directory}")
         return cls(tokenizer, embeddings, config)
+
+
+def load_encoder(path, native_dir=None, *, threads=4, device="cpu", verbose=False):
+    path = Path(path)
+    if path.is_file():
+        if native_dir is None:
+            native_dir = Path(__file__).resolve().parents[1] / "native"
+        return NativeEmbedder(path, native_dir, threads=threads, n_gpu_layers=0,
+                              device=device, verbose=verbose)
+    if not path.is_dir():
+        raise FileNotFoundError(f"Missing encoder asset: {path}")
+    return StaticEncoder.load(path)
 
 
 @dataclass(frozen=True)
