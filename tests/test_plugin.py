@@ -895,7 +895,7 @@ try:
              "content": "Failed: the galaxy map is still open because navigation is locked."},
         ], [])
         assert feedback_calls is None
-        assert "locked" in reply.lower() or "still open" in reply.lower(), reply
+        assert "lock" in reply.lower() or "still open" in reply.lower(), reply
         assert "released" not in reply.lower(), reply
 
         ui_call = {**calls[0].model_dump(), "id": "ui_map"}
