@@ -12,7 +12,8 @@ The provider's **Responses** settings let you customize these sentences. Leaving
 character prompt, the executed call and its result, and the latest request when present.
 This also covers actions triggered directly from the UI. Qwen uses the
 same loaded weights for both passes and disables the routing adapter while writing
-the reply. Generation has a 256-token budget, capped by the remaining context.
+the reply. Generated replies use top-k sampling with `k = 40` and temperature
+`0.7`, with a 256-token budget capped by the remaining context.
 Enter text to use a fixed reply. Leaving the other fields empty gives an
 empty response.
 

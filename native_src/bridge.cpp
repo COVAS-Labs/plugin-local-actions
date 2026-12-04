@@ -226,6 +226,24 @@ ROUTER_API int router_greedy(Router *router) {
     return std::isfinite(*best) ? static_cast<int>(best - logits) : -1;
 }
 
+ROUTER_API llama_sampler *router_feedback_sampler_open(int top_k, float temperature) {
+    auto *sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
+    if (!sampler) return nullptr;
+    llama_sampler_chain_add(sampler, llama_sampler_init_top_k(top_k));
+    llama_sampler_chain_add(sampler, llama_sampler_init_temp(temperature));
+    llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+    return sampler;
+}
+
+ROUTER_API int router_feedback_sample(Router *router, llama_sampler *sampler) {
+    if (!llama_get_logits_ith(router->context, -1)) return -1;
+    return llama_sampler_sample(sampler, router->context, -1);
+}
+
+ROUTER_API void router_feedback_sampler_close(llama_sampler *sampler) {
+    llama_sampler_free(sampler);
+}
+
 ROUTER_API bool router_compile(Router *router, const char *grammar) {
     auto *sampler = llama_sampler_init_grammar(llama_model_get_vocab(router->model), grammar, "root");
     if (!sampler) return false;
