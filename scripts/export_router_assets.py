@@ -1,4 +1,4 @@
-"""Export the verified, already packed V3.1 GGUF pair with its release filenames."""
+"""Export the verified, already packed V4 GGUF pair with its release filenames."""
 import argparse
 import json
 from pathlib import Path
@@ -10,7 +10,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--base", type=Path, default=CACHE / "qwen35-router/pretrained-q4_k_m.gguf")
-    parser.add_argument("--adapter", type=Path, default=CACHE / "qwen35-v31-q4-lora/adapter-f16.gguf")
+    parser.add_argument("--adapter", type=Path, default=CACHE / "qwen35-v4-universal/adapter-f16.gguf")
     args = parser.parse_args()
     freeze = json.loads((PLUGIN / "model/freeze.json").read_text(encoding="utf-8"))
     sources = {"model": args.base, "router_adapter": args.adapter}

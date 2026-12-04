@@ -42,7 +42,7 @@ def main():
     sources = [
         (CACHE / "qwen35-router/pretrained-q4_k_m.gguf", "model-q4_k_m.gguf",
          "model", args.download_qwen),
-        (CACHE / "qwen35-v31-q4-lora/adapter-f16.gguf", freeze["router_adapter"],
+        (CACHE / "qwen35-v4-universal/adapter-f16.gguf", freeze["router_adapter"],
          "router_adapter", args.download_qwen),
         (CACHE / "models/granite-97m-multilingual-r2-gguf" / freeze["embedder_filename"],
          freeze["embedder"], "embedder", args.download_embedder),

@@ -3,7 +3,7 @@
 Select **Action Router (Qwen3.5-0.8B)** in the main LLM settings. The provider ID is
 `action-router` and it is available only in the `llm` slot.
 
-The local Qwen3.5-0.8B V3.1 Typed-DSL router takes the latest user utterance and the tools
+The local Qwen3.5-0.8B V4 Typed-DSL router takes the latest user utterance and the tools
 offered by COVAS:NEXT. A complete, accepted decision returns one tool call with typed
 arguments. This version runs without a fallback LLM or prompt caching.
 
@@ -33,7 +33,7 @@ empty response.
 | Tool shortlist size (`shortlist_limit`) | `10` (`0` keeps all offered tools) |
 | Confidence threshold (`min_confidence`) | `0.82` (`0.0`–`1.0`, minimum combined probability for the first token, tool name, and closed argument values) |
 
-The shipped V3.1 adapter uses offered tool schemas to compile compact calls.
+The shipped V4 adapter uses offered tool schemas to compile compact calls.
 The router supports enums, constants, booleans, nulls, integers, numbers,
 strings, arrays, nested objects, and unions. It uses bare atoms for simple
 closed values and JSON for objects and free text. For example,
@@ -129,7 +129,7 @@ Run `./pack.sh` on Linux or `./pack.ps1` in PowerShell on Windows to build the
 native bridge, bundle the models, and create `dist/cn-plugin-action-router.zip`.
 Use the package for the platform running COVAS:NEXT.
 
-To export the already packed V3.1 pair under its release filenames, run:
+To export the already packed V4 pair under its release filenames, run:
 
 ```bash
 uv run --locked python scripts/export_router_assets.py /path/to/output

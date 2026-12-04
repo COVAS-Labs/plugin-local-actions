@@ -1,4 +1,4 @@
-"""Regression coverage for the V3.1 routing policy and pinned assets."""
+"""Regression coverage for the current routing policy and pinned assets."""
 from importlib import import_module
 import json
 from pathlib import Path
@@ -118,17 +118,17 @@ def test_neighbor_threshold_protects_shortlist_and_prompt(runtime):
 
 def test_frozen_release_assets(monkeypatch, tmp_path):
     freeze = json.loads((ROOT / "model/freeze.json").read_text())
-    assert freeze["version"] == "top2-dsl-v3.1-q4-lora"
+    assert freeze["version"] == "top2-dsl-v4-universal-q4-lora"
     assert [freeze[key] for key in ("min_confidence", "c_open", "max_open_tokens",
                                     "require_verbatim", "min_neighbor_sim", "max_string_len")] == [
         0.82, -0.45, 64, True, 0.82, 160,
     ]
     assert freeze["blocked_open_tools"] == ["textMessage", "generate_overlay_ui"]
     assert freeze["model_filename"] == "qwen35-0.8b-base-q4_k_m.gguf"
-    assert freeze["router_adapter_filename"] == "router-adapter-v31-f16.gguf"
+    assert freeze["router_adapter_filename"] == "router-adapter-v4-f16.gguf"
     assert freeze["router_adapter"] == "router-adapter.gguf"
     assert freeze["model_sha256"] == "9d9375eab4aa9d89aedfaf2a26304e86712425948b8448af45314764686052ce"
-    assert freeze["router_adapter_sha256"] == "64596a12386298f1d78a45c77eb0d7078999418ab5f51e4d744435e63cc63fbe"
+    assert freeze["router_adapter_sha256"] == "bc0119d109e05735e7a55b3098edf2121ff97a2cf2cbaf5eba868d55a2c41fa1"
     assert freeze["embedder_sha256"] == "25155b89638e501ac33495fa278d551d7545e1e2f62722a499bba1f064c080f2"
     monkeypatch.syspath_prepend(str(ROOT / "scripts"))
     verify = import_module("stage_local_assets").verify

@@ -90,14 +90,22 @@ def test_feedback_releases_sampler_and_restores_adapter_after_decode_failure(bri
     ]
 
 
-def test_feedback_with_old_bridge_fails_before_switching_adapters(bridge):
-    bridge.has_feedback_sampler = False
+def test_feedback_with_old_bridge_fails_before_switching_adapters(bridge, monkeypatch):
+    from router_runtime import native
 
-    with pytest.raises(RuntimeError, match="requires an updated native bridge"):
-        bridge.feedback("Tool result")
+    lib = bridge.lib
+    lib.router_open.return_value = bridge.ctx
+    lib.router_load_adapter.return_value = True
+    del lib.router_feedback_sampler_open
+    monkeypatch.setattr(native, "_library", lambda _: lib)
 
-    bridge.lib.router_feedback_sampler_open.assert_not_called()
-    bridge.lib.router_use_adapter.assert_not_called()
+    with native.NativeBridge("model.gguf", ".", adapter_path="adapter.gguf") as old_bridge:
+        assert not old_bridge.has_feedback_sampler
+        lib.router_load_adapter.assert_called_once()
+        with pytest.raises(RuntimeError, match="requires an updated native bridge"):
+            old_bridge.feedback("Tool result")
+
+    lib.router_use_adapter.assert_not_called()
 
 
 def test_feedback_releases_sampler_even_when_adapter_restore_fails(bridge):
