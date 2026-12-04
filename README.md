@@ -9,7 +9,8 @@ arguments. This version runs without a fallback LLM or prompt caching.
 
 The provider's **Responses** settings let you customize these sentences. Leaving
 **Tool completion response** empty lets Qwen generate a spoken reply using the active
-character prompt, the latest request, the executed call, and its result. Qwen uses the
+character prompt, the executed call and its result, and the latest request when present.
+This also covers actions triggered directly from the UI. Qwen uses the
 same loaded weights for both passes and disables the routing adapter while writing
 the reply. Enter text to use a fixed reply. Leaving the other fields empty gives an
 empty response.

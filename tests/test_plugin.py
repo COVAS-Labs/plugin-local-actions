@@ -293,6 +293,64 @@ MAP_CALL = {
     "function": {"name": "setMap", "arguments": '{"open": false}'},
 }
 MAP_RESULT = {"role": "tool", "tool_call_id": "call_0", "content": "Map closed."}
+MAP_ASSISTANT = {"role": "assistant", "tool_calls": [MAP_CALL]}
+
+
+@pytest.mark.parametrize(("system", "user"), [
+    (PERSONA, USER), (PERSONA, None), (None, USER), (None, None),
+])
+def test_feedback_prompt(system, user):
+    from router_runtime.feedback import prompt
+
+    messages = [message for message in (system, user, MAP_ASSISTANT, MAP_RESULT) if message is not None]
+    persona = "You are a reserved ship computer.\n\n" if system else ""
+    request = "<|im_start|>user\nClose the map<|im_end|>\n" if user else ""
+    assert prompt(messages) == (
+        f"<|im_start|>system\n{persona}Say one short sentence to the pilot in plain text. "
+        "Report the actual tool outcome, including failures. "
+        "Paraphrase only the facts in the tool result. Never claim the requested action succeeded "
+        "if the result says it failed. Use no markup or stage directions.<|im_end|>\n"
+        f"{request}"
+        "<|im_start|>assistant\n<think>\n\n</think>\n\n<tool_call>\n"
+        "<function=setMap>\n<parameter=open>\nfalse\n</parameter>\n</function>\n</tool_call><|im_end|>\n"
+        "<|im_start|>user\n<tool_response>\nMap closed.\n</tool_response><|im_end|>\n"
+        "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+    )
+
+
+@pytest.mark.parametrize("messages", [
+    [], [PERSONA], [MAP_ASSISTANT], [USER, MAP_RESULT], [MAP_RESULT, MAP_ASSISTANT],
+    [MAP_ASSISTANT, {}, MAP_RESULT], [USER, PERSONA, MAP_ASSISTANT, MAP_RESULT],
+    [PERSONA, USER, MAP_ASSISTANT, MAP_RESULT, GAME_EVENT],
+])
+def test_feedback_prompt_rejects_invalid_message_sequences(messages):
+    from router_runtime.feedback import prompt
+
+    with pytest.raises(ValueError):
+        prompt(messages)
+
+
+@pytest.mark.parametrize(("history", "tools", "expected_context"), [
+    ([PERSONA, {"role": "user", "content": "# Ship status\nDocked"}, GAME_EVENT], TOOLS, [PERSONA]),
+    ([PERSONA, {"role": "user", "content": "# Ship status\nDocked"}, GAME_EVENT], [], [PERSONA]),
+    ([PERSONA, USER, {"role": "assistant", "content": "Acknowledged."}, GAME_EVENT], [], [PERSONA]),
+    ([PERSONA, USER, MAP_ASSISTANT, MAP_RESULT, GAME_EVENT], [], [PERSONA]),
+    ([], [], []),
+])
+def test_blank_response_summarizes_ui_action(entrypoint, monkeypatch, tmp_path, history, tools, expected_context):
+    router = Mock()
+    router.feedback.return_value = "Navigation display secured, Commander."
+    monkeypatch.setattr(entrypoint, "ActionRouter", Mock(return_value=router))
+    model = entrypoint.ActionRouterLLMModel(tmp_path, {"tool_result_response": ""})
+    assistant = {"role": "assistant", "tool_calls": [{**MAP_CALL, "id": "ui_map"}]}
+    result = {**MAP_RESULT, "tool_call_id": "ui_map"}
+
+    text, calls, usage = model.generate([*history, assistant, result], tools)
+
+    assert (text, calls) == ("Navigation display secured, Commander.", None)
+    assert usage.output_chars == len(text)
+    router.feedback.assert_called_once_with([*expected_context, assistant, result])
+    router.predict.assert_not_called()
 
 
 @pytest.mark.parametrize(("tools", "choice"), [(TOOLS, None), ([], None), (None, None), (TOOLS, "none")])
@@ -839,6 +897,21 @@ try:
         assert feedback_calls is None
         assert "locked" in reply.lower() or "still open" in reply.lower(), reply
         assert "released" not in reply.lower(), reply
+
+        ui_call = {**calls[0].model_dump(), "id": "ui_map"}
+        for outcome, expected in (
+            ("The galaxy map opened successfully.", ("open",)),
+            ("Opening failed: the galaxy map is still closed.", ("closed", "fail")),
+        ):
+            reply, feedback_calls, _ = model.generate([
+                {"role": "system", "content": "You are a reserved starship computer."},
+                {"role": "assistant", "tool_calls": [ui_call]},
+                {"role": "tool", "tool_call_id": ui_call["id"], "content": outcome},
+            ], [])
+            assert feedback_calls is None
+            assert reply and reply.strip() and reply != plugin.FEEDBACK_FALLBACK, reply
+            assert not any(marker in reply for marker in ("<", ">", "*", "\\n")), reply
+            assert any(word in reply.lower() for word in expected), reply
     print(result.decision)
 finally:
     model.close()

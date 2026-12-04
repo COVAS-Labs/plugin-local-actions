@@ -183,12 +183,12 @@ def _feedback_messages(messages: list[dict], result_index: int) -> list[dict] | 
          and (text := _content_text(item).strip())),
         None,
     )
-    if not user or not system:
-        return None
-
-    return [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user},
+    feedback = []
+    if system:
+        feedback.append({"role": "system", "content": system})
+    if user:
+        feedback.append({"role": "user", "content": user})
+    return feedback + [
         {"role": "assistant", "tool_calls": [{
             "id": call_id, "type": "function", "function": {"name": name, "arguments": arguments},
         }]},
