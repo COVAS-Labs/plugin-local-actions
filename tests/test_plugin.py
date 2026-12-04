@@ -793,6 +793,22 @@ try:
     }, result
     if json.loads(Path("model/freeze.json").read_text()).get("router_adapter"):
         assert router.native.has_adapter
+        from router_runtime.codec import DEFAULT, Policy
+
+        plot = [{"function": {"name": "plotToTarget", "parameters": {
+            "type": "object", "properties": {
+                "system": {"type": "string"}, "clear_nav_route": {"type": "boolean"},
+            },
+        }}}]
+        grammar = router.native.compile(plot, DEFAULT)
+        assert router.native.allows(grammar, 'CALL plotToTarget system="Sol"')
+        assert router.native.allows(grammar, "CALL plotToTarget clear_nav_route=true")
+        assert not router.native.allows(grammar, "CALL plotToTarget clear_nav_route=false")
+        assert not router.native.allows(grammar, "CALL plotToTarget")
+        assert not router.native.allows(grammar, 'CALL plotToTarget system="' + "X" * 161 + '"')
+        grammar = router.native.compile(plot, Policy(frozenset()))
+        assert router.native.allows(grammar, "CALL plotToTarget")
+        assert not router.native.allows(grammar, 'CALL plotToTarget system="Sol"')
         call = calls[0].model_dump()
         messages = [
             {"role": "system", "content": "You are a reserved starship computer."},

@@ -1,13 +1,27 @@
 {
-  "version": "top2-dsl-v2",
-  "model_filename": "base-split-q4_k_m.gguf",
-  "model_sha256": "c92a3f6ba92eed5f5ef8f1a138dddc0e459041e42cb3c571aef75756e0a4dc7b",
+  "version": "top2-dsl-v3.1-q4-lora",
+  "model_filename": "qwen35-0.8b-base-q4_k_m.gguf",
+  "model_sha256": "9d9375eab4aa9d89aedfaf2a26304e86712425948b8448af45314764686052ce",
   "router_adapter": "router-adapter.gguf",
-  "router_adapter_sha256": "cc77255c31b8af2ee7045e20acacf10c4bd252e75574945d1dcfed99ab1bd386",
+  "router_adapter_sha256": "64596a12386298f1d78a45c77eb0d7078999418ab5f51e4d744435e63cc63fbe",
   "min_confidence": 0.82,
   "shortlist_limit": 10,
   "embedder": "granite-embedding-97m-q8_0.gguf",
   "embedder_source": "mykor/granite-embedding-97m-multilingual-r2-GGUF",
   "embedder_filename": "granite-embedding-97M-multilingual-r2-Q8_0.gguf",
-  "embedder_sha256": "25155b89638e501ac33495fa278d551d7545e1e2f62722a499bba1f064c080f2"
+  "embedder_sha256": "25155b89638e501ac33495fa278d551d7545e1e2f62722a499bba1f064c080f2",
+  "model_source": "lucaelin/qwen35-0.8b-action-router-gguf",
+  "router_adapter_filename": "router-adapter-v31-f16.gguf",
+  "c_open": -0.45,
+  "max_open_tokens": 64,
+  "require_verbatim": true,
+  "min_neighbor_sim": 0.82,
+  "max_string_len": 160,
+  "open_string_tools": [
+    "plotToTarget",
+    "plotToTargetBuggy",
+    "web_search_agent",
+    "remember_memories",
+    "getVisuals"
+  ]
 }

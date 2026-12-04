@@ -209,10 +209,10 @@ class NativeBridge:
             raise RuntimeError("Token piece exceeded buffer")
         return piece.raw[:length]
 
-    def compile(self, tools):
+    def compile(self, tools, policy=None):
         if not self.ctx:
             raise RuntimeError("The native router is closed")
-        grammar = compile_grammar(tools).encode("utf-8")
+        grammar = compile_grammar(tools, policy).encode("utf-8")
         if not self.lib.router_compile(self.ctx, grammar):
             raise ValueError("libllama rejected an offered catalog grammar")
         return grammar

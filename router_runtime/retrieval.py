@@ -1,7 +1,7 @@
 """Embedding-based, schema-compatible Top-2 support retrieval."""
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import islice
 from pathlib import Path
@@ -103,11 +103,12 @@ class Support:
     utterance: str
     output: str
     name: str | None
+    decision: dict | str | None = field(default=None, compare=False, repr=False)
 
 
 def make_support(utterance, decision):
     name = decision["name"] if isinstance(decision, dict) else decision
-    return Support(utterance, encode(decision), name)
+    return Support(utterance, encode(decision), name, decision)
 
 
 def load_lookup_json(path: str | Path) -> list[Support]:
@@ -152,29 +153,37 @@ class Retriever:
         for index, item in enumerate(self.supports):
             self.by_name.setdefault(item.name, []).append(index)
 
-    def _valid(self, name, spec):
+    def _valid(self, name, spec, policy=None):
         offered = {name: json.loads(spec)}
-        indices = []
+        rendered = {}
         for i in self.by_name.get(name, ()):
             try:
-                if parse(self.supports[i].output, offered) is not None:
-                    indices.append(i)
+                item = self.supports[i]
+                output = item.output
+                if policy is not None and item.decision is not None:
+                    output = encode(item.decision, offered, policy)
+                if parse(output, offered, policy) is not None:
+                    rendered[i] = item if output == item.output else Support(
+                        item.utterance, output, name, item.decision,
+                    )
             except ValueError:
                 continue
-        return indices
+        return rendered
 
-    def select(self, utterance, tools, limit=10, *, exclude_exact=False):
+    def select(self, utterance, tools, limit=10, *, exclude_exact=False, min_neighbor_sim=None, policy=None):
         vector = self.encoder.encode([utterance])[0]
         scores = self.matrix @ vector
         normalized = normalize_text(utterance)
-        active = {name: self.valid(name, dump(spec)) for name, spec in schemas(tools).items()}
+        active = {name: self.valid(name, dump(spec), policy) for name, spec in schemas(tools).items()}
 
         def rank(indices):
             indices = np.array(sorted(indices), dtype=np.intp)
             indices = indices[np.argsort(-scores[indices], kind="stable")]
-            if exclude_exact:
-                return (i for i in indices if self.normalized[i] != normalized)
-            return iter(indices)
+            return (
+                i for i in indices
+                if (not exclude_exact or self.normalized[i] != normalized)
+                and (min_neighbor_sim is None or scores[i] >= min_neighbor_sim)
+            )
 
         if limit is not None and 0 < limit < len(tools):
             top = islice(rank(i for valid in active.values() for i in valid), 10)
@@ -196,7 +205,8 @@ class Retriever:
         neighbors, seen = [], set()
         for i in rank(indices):
             if self.normalized[i] not in seen:
-                neighbors.append(self.supports[i])
+                item = self.supports[i]
+                neighbors.append(active[item.name][i] if item.name is not None else item)
                 seen.add(self.normalized[i])
                 if len(neighbors) == 2:
                     break

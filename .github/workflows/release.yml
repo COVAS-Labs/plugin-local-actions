@@ -47,9 +47,8 @@ jobs:
         shell: bash
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          QWEN_ROUTER_HF_REPO: ${{ vars.QWEN_ROUTER_HF_REPO || 'lucaelin/qwen35-0.8b-action-router-gguf' }}
+          QWEN_ROUTER_HF_REPO: ${{ vars.QWEN_ROUTER_HF_REPO }}
           QWEN_ROUTER_HF_REVISION: ${{ vars.QWEN_ROUTER_HF_REVISION }}
-          QWEN_ROUTER_GGUF: ${{ vars.QWEN_ROUTER_GGUF }}
         run: |
           python -m pip install huggingface_hub
           python - <<'PY'
@@ -61,17 +60,15 @@ jobs:
           from pathlib import Path
           from huggingface_hub import hf_hub_download
 
-          repo = os.environ.get("QWEN_ROUTER_HF_REPO")
           revision = os.environ.get("QWEN_ROUTER_HF_REVISION") or None
-          if not repo:
-              raise SystemExit("Set QWEN_ROUTER_HF_REPO in repository variables.")
           model = Path("model")
           freeze = json.loads((model / "freeze.json").read_text(encoding="utf-8"))
+          repo = os.environ.get("QWEN_ROUTER_HF_REPO") or freeze["model_source"]
           with tempfile.TemporaryDirectory() as work:
               sources = [
-                  (repo, revision, os.environ.get("QWEN_ROUTER_GGUF") or freeze["model_filename"],
+                  (repo, revision, freeze["model_filename"],
                    "model-q4_k_m.gguf", freeze["model_sha256"]),
-                  (repo, revision, freeze["router_adapter"],
+                  (repo, revision, freeze["router_adapter_filename"],
                    freeze["router_adapter"], freeze["router_adapter_sha256"]),
                   (freeze["embedder_source"], None, freeze["embedder_filename"],
                    freeze["embedder"], freeze["embedder_sha256"]),

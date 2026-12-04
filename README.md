@@ -3,7 +3,7 @@
 Select **Action Router (Qwen3.5-0.8B)** in the main LLM settings. The provider ID is
 `action-router` and it is available only in the `llm` slot.
 
-The local Qwen3.5-0.8B Typed-DSL router takes the latest user utterance and the tools
+The local Qwen3.5-0.8B V3.1 Typed-DSL router takes the latest user utterance and the tools
 offered by COVAS:NEXT. A complete, accepted decision returns one tool call with typed
 arguments. This version runs without a fallback LLM or prompt caching.
 
@@ -28,7 +28,20 @@ empty response.
 | GPU layers (`n_gpu_layers`) | `-1` (all) |
 | Device (`device`) | `auto` |
 | Tool shortlist size (`shortlist_limit`) | `10` (`0` keeps all offered tools) |
-| Confidence threshold (`min_confidence`) | `0.82` (`0.0`–`1.0`, minimum total semantic probability to execute a call) |
+| Confidence threshold (`min_confidence`) | `0.82` (`0.0`–`1.0`, minimum combined probability for the first token, tool name, and closed argument values) |
+
+The V3.1 policy in `model/freeze.json` allows verbatim text arguments for
+`plotToTarget`, `plotToTargetBuggy`, `web_search_agent`, `remember_memories`,
+and `getVisuals`. Strings use JSON quotes and contain at most 160 characters.
+Each string must appear verbatim in the request, use at most 64 generated tokens,
+and meet a mean raw token log probability of −0.45. A plot requires a named
+destination or `clear_nav_route=true`.
+
+Remove a tool from `open_string_tools` and restart COVAS:NEXT to restrict that
+tool to name-only hints, which the plugin handles with its fallback response.
+Lookup examples need at least 0.82 cosine similarity to influence the shortlist
+or appear in the model prompt. Set `min_neighbor_sim` to `null` to disable the
+similarity threshold.
 
 ## Vulkan on Windows and Linux
 
@@ -83,22 +96,21 @@ near misses, including cases where the tool is unavailable.
 
 From `plugin-action-router/`, run `uv run --locked python scripts/stage_local_assets.py`
 to verify and stage the locally cached Qwen, routing adapter, and Granite GGUF files. Use
-`--download-embedder` with `huggingface_hub` installed to fetch the missing Granite GGUF or `--symlink` to link verified
-local assets during development.
+`--download-qwen` or `--download-embedder` with `huggingface_hub` installed to
+fetch missing files. Use `--symlink` to link verified local assets during development.
 
 Run `./pack.sh` on Linux or `./pack.ps1` in PowerShell on Windows to build the
 native bridge, bundle the models, and create `dist/cn-plugin-action-router.zip`.
 Use the package for the platform running COVAS:NEXT.
 
-To reproduce the Qwen pair from the saved training assets, use the converter and
-quantizer from the pinned llama.cpp revision:
+To export the already packed V3.1 pair under its release filenames, run:
 
 ```bash
-store="$PWD/../experiments/.local/qwen35-router"
-uv run --offline --no-project --python "$store/train-env/bin/python" \
-  scripts/export_router_assets.py "$store/llama-source" "$store/llama-b12823/llama-quantize" \
-  "$store/train-source" "$store/top2-dsl-v2/fit/adapter" "$store/top2-dsl-v2/dynamic-lora"
+uv run --locked python scripts/export_router_assets.py /path/to/output
 ```
 
-GitHub release builds download `base-split-q4_k_m.gguf` and `router-adapter.gguf`
-from the configured `QWEN_ROUTER_HF_REPO` and check both hashes against `model/freeze.json`.
+The exporter verifies and copies the original Q4_K_M base used for training and
+the matching fused-target F16 LoRA. The release workflow and local staging verify
+all three SHA-256 digests in `model/freeze.json` before installing the Qwen base as
+`model/model-q4_k_m.gguf`, the adapter as `model/router-adapter.gguf`, and the
+Granite embedder as `model/granite-embedding-97m-q8_0.gguf`.

@@ -1,5 +1,9 @@
-"""Single-threshold semantic confidence gate for Typed-DSL calls."""
+"""Semantic confidence gates for Typed-DSL calls."""
+from collections import Counter
+import json
 import math
+
+from .codec import DEFAULT, is_open, view
 
 
 DEFAULT_MIN_CONFIDENCE = 0.82
@@ -119,3 +123,122 @@ def abort_checker(min_confidence: float):
         return None
 
     return check
+
+
+class SemanticSpanTrackerV3:
+    """Track byte roles, including tokens that cross roles or split UTF-8."""
+
+    def __init__(self, offered, policy=DEFAULT):
+        self.offered = offered
+        self.policy = policy
+        self.state = "prefix"
+        self.prefix = bytearray()
+        self.name = bytearray()
+        self.key = bytearray()
+        self.schema = {}
+        self.field = None
+        self.value_role = "closed_value"
+        self.quoted = self.escaped = False
+        self.depth = 0
+
+    def _quote(self, byte):
+        if self.escaped:
+            self.escaped = False
+        elif self.quoted and byte == 92:
+            self.escaped = True
+        elif byte == 34:
+            self.quoted = not self.quoted
+
+    def _byte(self, byte):
+        if self.state == "prefix":
+            self.prefix.append(byte)
+            if self.prefix == b"CALL ":
+                self.state = "name"
+            return "prefix", None
+        if self.state == "name":
+            if byte == 32:
+                name = self.name.decode("utf-8")
+                self.schema = view(name, self.offered.get(name, {}), self.policy) or {}
+                self.state = "key"
+                return "key", None
+            self.name.append(byte)
+            return "name", None
+        if self.state == "key":
+            if byte == 61 and not self.quoted:
+                raw = self.key.decode("utf-8")
+                self.field = json.loads(raw) if raw.startswith('"') else raw
+                spec = self.schema.get("properties", {}).get(self.field, {})
+                self.value_role = "open_string_value" if is_open(spec) else "closed_value"
+                self.key.clear()
+                self.state = "value"
+                return "eq", None
+            self.key.append(byte)
+            self._quote(byte)
+            return "key", None
+        if not self.quoted:
+            if byte == 32 and self.depth == 0:
+                self.state = "key"
+                return "key", None
+            if byte == 91:
+                self.depth += 1
+            elif byte == 93:
+                self.depth -= 1
+        self._quote(byte)
+        return self.value_role, self.field
+
+    def feed(self, piece: bytes) -> frozenset[str]:
+        overlaps = {self._byte(byte) for byte in piece}
+        self.open_fields = frozenset(field for role, field in overlaps if role == "open_string_value")
+        return frozenset(role for role, _ in overlaps)
+
+
+class GateV3:
+    """Accumulate raw token logprobs in the closed channel and per open field."""
+
+    def __init__(self, offered, policy=DEFAULT, *, min_confidence=DEFAULT_MIN_CONFIDENCE,
+                 open_min_confidence=-0.45, max_open_tokens=64, require_verbatim=True):
+        self.tracker = SemanticSpanTrackerV3(offered, policy)
+        self.closed_cutoff = math.log(min_confidence) if min_confidence else -math.inf
+        self.open_cutoff = open_min_confidence
+        self.max_open_tokens = max_open_tokens
+        self.require_verbatim = require_verbatim
+        self.sum_closed_sem0_logprob = 0.0
+        self.open_token_counts = Counter()
+        self._open_sums = Counter()
+
+    @property
+    def confidence(self):
+        return math.exp(min(0.0, self.sum_closed_sem0_logprob))
+
+    @property
+    def open_mean_logprob(self):
+        return {key: self._open_sums[key] / count for key, count in self.open_token_counts.items()}
+
+    def abort_checker(self, piece, samples):
+        first = len(samples) == 1
+        if first and piece and b"FALLBACK".startswith(piece):
+            return "token0_fallback"
+        lp = samples[-1].raw_logprob
+        roles = self.tracker.feed(piece)
+        if first or roles & {"name", "closed_value"}:
+            self.sum_closed_sem0_logprob += lp
+        for field in self.tracker.open_fields:
+            self.open_token_counts[field] += 1
+            self._open_sums[field] += lp
+        if self.sum_closed_sem0_logprob < self.closed_cutoff:
+            return "low_confidence"
+        if any(count > self.max_open_tokens for count in self.open_token_counts.values()):
+            return "too_many_open_tokens"
+        return None
+
+    def reject(self, decision, utterance):
+        if self.sum_closed_sem0_logprob < self.closed_cutoff:
+            return "low_confidence"
+        means = self.open_mean_logprob
+        if any(mean < self.open_cutoff for mean in means.values()):
+            return "low_open_confidence"
+        if self.require_verbatim and means:
+            args = decision["arguments"]
+            if any(args[field] not in utterance for field in means):
+                return "nonverbatim_open_value"
+        return None

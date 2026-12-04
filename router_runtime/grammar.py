@@ -2,7 +2,7 @@
 import json
 from functools import lru_cache
 
-from .codec import atom, dump, is_simple_schema, is_valid_value, schemas
+from .codec import DESTINATION_FIELDS, PLOT_TOOLS, atom, dump, is_open, is_valid_value, schemas, view
 
 
 def literal(value):
@@ -74,6 +74,8 @@ class Compiler:
         return name
 
     def scalar(self, schema):
+        if is_open(schema):
+            return self.open_string(schema)
         values = scalar_values(schema)
         if values is not None:
             return self.rule(literal(atom(json.loads(value), schema)) for value in values)
@@ -86,6 +88,17 @@ class Compiler:
         if "multipleOf" in schema:
             return self.rule(literal(str(n)) for n in range(lo, hi + 1) if is_valid_value(n, schema))
         return self.rule(integers(lo, hi))
+
+    def open_string(self, schema):
+        char = self.rule([
+            r'[^"\\\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]',
+            literal(r'\"'),
+            literal(r'\\'),
+        ])
+        lo, hi = schema["minLength"], schema["maxLength"]
+        body = self.large_repeat(char, lo, hi) if hi > 2000 else f"{char}{{{lo},{hi}}}"
+        quote = literal('"')
+        return self.rule([f"{quote} {body} {quote}"])
 
     def large_repeat(self, symbol, minimum, maximum):
         """Keep large bounds exact despite llama.cpp's GBNF repetition limits."""
@@ -159,10 +172,11 @@ class Compiler:
             branches.append(f'"[" {item}{suffix} "]"')
         return self.rule(branches)
 
-    def tool(self, name, schema):
-        name = literal(name)
-        if not is_simple_schema(schema):
-            return self.rule([name])
+    def tool(self, name, schema, policy=None):
+        schema = view(name, schema, policy)
+        if schema is None:
+            return self.rule([literal(name)])
+        needs_destination = policy is not None and name in PLOT_TOOLS
         required = set(schema.get("required", ()))
         fields = schema.get("properties", {})
         if required - fields.keys():
@@ -174,28 +188,35 @@ class Compiler:
         ]
 
         @lru_cache(None)
-        def tail(index, count):
+        def tail(index, count, has_target=False):
             if index == len(properties):
-                return '""' if minimum <= count <= maximum else None
+                return '""' if minimum <= count <= maximum and (has_target or not needs_destination) else None
             key, value = properties[index]
             branches = []
-            if key not in required and (skip := tail(index + 1, count)):
+            if key not in required and (skip := tail(index + 1, count, has_target)):
                 branches.append(skip)
-            if value and count < maximum and (rest := tail(index + 1, count + 1)):
-                branches.append(f"{literal(' ' + atom(key) + '=')} {value} {rest}")
+            if value and count < maximum:
+                field = literal(" " + atom(key) + "=")
+                if needs_destination and key == "clear_nav_route" and not has_target:
+                    for flag in (True, False):
+                        if (is_valid_value(flag, fields[key])
+                                and (rest := tail(index + 1, count + 1, flag))):
+                            branches.append(f"{field} {literal(dump(flag))} {rest}")
+                elif (rest := tail(index + 1, count + 1, has_target or key in DESTINATION_FIELDS)):
+                    branches.append(f"{field} {value} {rest}")
             return self.rule(branches)
 
-        return self.rule([f"{name} {args}"]) if (args := tail(0, 0)) else None
+        return self.rule([f"{literal(name)} {args}"]) if (args := tail(0, 0)) else None
 
 
-def compile_grammar(tools):
-    return _compile(dump(schemas(tools)))
+def compile_grammar(tools, policy=None):
+    return _compile(dump(schemas(tools)), policy)
 
 
-def _compile(catalog):
+def _compile(catalog, policy=None):
     compiler = Compiler()
     alternatives = [rule for name, schema in json.loads(catalog).items()
-                    if (rule := compiler.tool(name, schema))]
+                    if (rule := compiler.tool(name, schema, policy))]
     root = 'root ::= "FALLBACK"'
     if alternatives:
         root += ' | "CALL " ( ' + " | ".join(alternatives) + " )"

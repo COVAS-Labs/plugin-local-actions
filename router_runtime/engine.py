@@ -1,4 +1,4 @@
-"""Uncached Typed-DSL inference with a single semantic confidence threshold."""
+"""Uncached Typed-DSL inference with independent closed and open confidence gates."""
 import json
 from dataclasses import dataclass
 from math import isfinite
@@ -7,11 +7,14 @@ from threading import Lock
 from time import perf_counter
 from typing import Any, Literal
 
-from .codec import parse, prompt, schemas
+from .codec import OPEN_STRING_TOOLS, Policy, is_open, parse, prompt, schemas, view
 from .feedback import prompt as feedback_prompt
-from .head import DEFAULT_MIN_CONFIDENCE, abort_checker, call_confidence
+from .head import DEFAULT_MIN_CONFIDENCE, GateV3
 from .native import NativeBridge
 from .retrieval import DEFAULT_EMBEDDER, Retriever, load_encoder, load_lookup_json
+
+
+_FROM_FREEZE = object()
 
 
 @dataclass
@@ -66,8 +69,29 @@ class ActionRouter:
     def __init__(self, model_path, lookup_path, encoder_dir=None, native_dir=None,
                  freeze_path=None, *, embedder_path=None, adapter_path=None, min_confidence=None, device="auto",
                  n_gpu_layers=-1, n_threads=4, n_ctx=4096, shortlist_limit=10,
-                 exclude_exact=False, verbose=False):
+                 exclude_exact=False, verbose=False, open_string_tools=None,
+                 open_min_confidence=None, max_open_tokens=None, require_verbatim=None,
+                 min_neighbor_sim=_FROM_FREEZE):
         self.min_confidence = _resolve_min_confidence(freeze_path, min_confidence)
+        freeze = (json.loads(Path(freeze_path).read_text(encoding="utf-8"))
+                  if freeze_path is not None and Path(freeze_path).is_file() else {})
+        self.policy = Policy(
+            freeze.get("open_string_tools", OPEN_STRING_TOOLS) if open_string_tools is None else open_string_tools,
+            freeze.get("max_string_len", 160),
+        )
+        self.open_min_confidence = float(freeze.get("c_open", -0.45) if open_min_confidence is None
+                                         else open_min_confidence)
+        self.max_open_tokens = freeze.get("max_open_tokens", 64) if max_open_tokens is None else max_open_tokens
+        self.require_verbatim = (freeze.get("require_verbatim", True) if require_verbatim is None
+                                 else require_verbatim)
+        self.min_neighbor_sim = (freeze.get("min_neighbor_sim", 0.82) if min_neighbor_sim is _FROM_FREEZE
+                                 else min_neighbor_sim)
+        if not isfinite(self.open_min_confidence) or self.open_min_confidence > 0:
+            raise ValueError("open_min_confidence must be finite and non-positive")
+        if type(self.max_open_tokens) is not int or self.max_open_tokens < 1:
+            raise ValueError("max_open_tokens must be a positive integer")
+        if self.min_neighbor_sim is not None and not -1 <= self.min_neighbor_sim <= 1:
+            raise ValueError("min_neighbor_sim must be between -1 and 1 or None")
         if adapter_path is None:
             adapter_path = _packaged_adapter(model_path, freeze_path)
         if embedder_path is None:
@@ -100,13 +124,14 @@ class ActionRouter:
     def _predict(self, tools, utterance, started):
         tools, neighbors = self.retriever.select(
             utterance, tools, self.shortlist_limit, exclude_exact=self.exclude_exact,
+            min_neighbor_sim=self.min_neighbor_sim, policy=self.policy,
         )
         tools = sorted(tools, key=lambda tool: tool["function"]["name"])
         offered = schemas(tools)
         names = list(offered)
         k = len(offered)
 
-        self.native.prefill(prompt(tools, utterance, neighbors))
+        self.native.prefill(prompt(tools, utterance, neighbors, self.policy))
         prompt_tokens = self.native.position
 
         def finish(stage, decision=None, confidence=0.0, completion="", output_tokens=0):
@@ -114,21 +139,32 @@ class ActionRouter:
             return RouteResult(decision, kind, confidence, k, prompt_tokens, output_tokens, stage,
                                (perf_counter() - started) * 1000, names, completion)
 
-        grammar = self.native.compile(tools)
-        result = self.native.generate(grammar, abort=abort_checker(self.min_confidence), need_masked=False)
+        grammar = self.native.compile(tools, self.policy)
+        gate = GateV3(offered, self.policy, min_confidence=self.min_confidence,
+                      open_min_confidence=self.open_min_confidence, max_open_tokens=self.max_open_tokens,
+                      require_verbatim=self.require_verbatim)
+        max_open_fields = max((
+            sum(is_open(spec) for spec in (view(name, schema, self.policy) or {}).get("properties", {}).values())
+            for name, schema in offered.items()
+        ), default=0)
+        result = self.native.generate(grammar, limit=64 + max_open_fields * self.max_open_tokens,
+                                      abort=gate.abort_checker, need_masked=False)
         completion, output_tokens = result.completion, len(result.ids)
-        confidence = call_confidence(result.pieces, [sample.raw_logprob for sample in result.samples])
+        confidence = gate.confidence if result.ids and result.aborted != "token0_fallback" else 0.0
 
         if result.aborted:
             return finish(result.aborted, confidence=confidence, completion=completion, output_tokens=output_tokens)
 
-        decision = parse(completion, offered)
+        try:
+            decision = parse(completion, offered, self.policy)
+        except ValueError:
+            decision = None
         if decision is None:
             stage = "fallback" if completion == "FALLBACK" else "schema_fallback"
             return finish(stage, confidence=confidence, completion=completion, output_tokens=output_tokens)
 
-        if confidence < self.min_confidence:
-            return finish("low_confidence", confidence=confidence, completion=completion, output_tokens=output_tokens)
+        if reason := gate.reject(decision, utterance):
+            return finish(reason, confidence=confidence, completion=completion, output_tokens=output_tokens)
 
         return finish("accepted", decision, confidence, completion, output_tokens)
 

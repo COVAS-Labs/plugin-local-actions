@@ -34,27 +34,33 @@ def main():
     parser.add_argument("--symlink", action="store_true", help="Link to the verified local artifacts")
     parser.add_argument("--download-embedder", action="store_true",
                         help="Download the missing Granite GGUF from Hugging Face")
+    parser.add_argument("--download-qwen", action="store_true",
+                        help="Download the missing matched Qwen base and adapter from Hugging Face")
     args = parser.parse_args()
     model = PLUGIN / "model"
     freeze = json.loads((model / "freeze.json").read_text(encoding="utf-8"))
-    qwen_dir = CACHE / "qwen35-router/top2-dsl-v2/dynamic-lora"
-    embedder = CACHE / "models/granite-97m-multilingual-r2-gguf" / freeze["embedder_filename"]
+    sources = [
+        (CACHE / "qwen35-router/pretrained-q4_k_m.gguf", "model-q4_k_m.gguf",
+         "model", args.download_qwen),
+        (CACHE / "qwen35-v31-q4-lora/adapter-f16.gguf", freeze["router_adapter"],
+         "router_adapter", args.download_qwen),
+        (CACHE / "models/granite-97m-multilingual-r2-gguf" / freeze["embedder_filename"],
+         freeze["embedder"], "embedder", args.download_embedder),
+    ]
     try:
-        if args.download_embedder and not embedder.is_file():
-            try:
-                from huggingface_hub import hf_hub_download
-            except ImportError:
-                parser.error("--download-embedder requires huggingface_hub")
-            embedder = Path(hf_hub_download(freeze["embedder_source"], freeze["embedder_filename"]))
-        sources = [
-            (qwen_dir / freeze["model_filename"], model / "model-q4_k_m.gguf", freeze["model_sha256"]),
-            (qwen_dir / freeze["router_adapter"], model / freeze["router_adapter"],
-             freeze["router_adapter_sha256"]),
-            (embedder, model / freeze["embedder"], freeze["embedder_sha256"]),
-        ]
-        for source, _, expected in sources:
+        staged = []
+        for source, destination, key, download in sources:
+            if download and not source.is_file():
+                try:
+                    from huggingface_hub import hf_hub_download
+                except ImportError:
+                    parser.error("Downloading requires huggingface_hub")
+                repo = freeze["embedder_source"] if key == "embedder" else freeze["model_source"]
+                source = Path(hf_hub_download(repo, freeze[f"{key}_filename"]))
+            staged.append((source, model / destination, freeze[f"{key}_sha256"]))
+        for source, _, expected in staged:
             verify(source, expected)
-        for source, destination, _ in sources:
+        for source, destination, _ in staged:
             stage(source, destination, args.symlink)
             print(f"{destination.relative_to(PLUGIN)} (SHA-256 verified)")
         legacy = model / "potion-multi-128m"

@@ -2,6 +2,7 @@
 import json
 import re
 import unicodedata
+from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from math import isfinite
 
@@ -213,36 +214,139 @@ def signature(schema):
     return {"integer": "int", "boolean": "bool", "string": "str", "null": "null"}.get(kind, "value")
 
 
-def prompt(tools, utterance, neighbors):
+OPEN_STRING_TOOLS = frozenset({
+    "plotToTarget", "plotToTargetBuggy", "web_search_agent", "remember_memories", "getVisuals",
+})
+NAME_ONLY = frozenset({
+    "cycle_fire_group", "deploySRV", "fireWeapons", "fireWeaponsBuggy",
+    "generate_overlay_ui", "managePowerDistribution", "managePowerDistributionBuggy",
+    "npcOrder", "stationServices", "textMessage",
+})
+_OPEN_KEYWORDS = {"type", "description", "title", "default", "examples", "minLength", "maxLength"}
+_OPEN_OBJECT_KEYWORDS = {
+    "type", "properties", "required", "additionalProperties", "description", "title",
+    "minProperties", "maxProperties",
+}
+_CALL = re.compile(r"CALL ([\w.-]+)(?= |\Z)")
+
+
+def is_open(spec):
+    return isinstance(spec, dict) and spec.get("type") == "string" and "enum" not in spec and "const" not in spec
+
+
+@dataclass(frozen=True)
+class Policy:
+    open_string_tools: frozenset[str] = OPEN_STRING_TOOLS
+    max_string_len: int = 160
+
+    def __post_init__(self):
+        if type(self.max_string_len) is not int or self.max_string_len < 1:
+            raise ValueError("max_string_len must be a positive integer")
+        object.__setattr__(self, "open_string_tools", frozenset(self.open_string_tools))
+
+
+DEFAULT = Policy()
+
+
+def view(name, schema, policy=DEFAULT):
+    """Return an executable schema or None for a name-only offer."""
+    if policy is not None and name in NAME_ONLY:
+        return None
+    if is_simple_schema(schema):
+        return schema
+    if (policy is None or name not in policy.open_string_tools or not isinstance(schema, dict) or schema.get("type") != "object"
+            or schema.get("additionalProperties", False) is not False
+            or schema.keys() - _OPEN_OBJECT_KEYWORDS):
+        return None
+    props = schema.get("properties", {})
+    if not isinstance(props, dict):
+        return None
+    bounded = dict(props)
+    closed = dict(props)
+    for key, spec in props.items():
+        if not is_open(spec):
+            continue
+        if spec.keys() - _OPEN_KEYWORDS:
+            return None
+        lo = max(1, spec.get("minLength", 0))
+        hi = min(policy.max_string_len, spec.get("maxLength", policy.max_string_len))
+        if lo > hi:
+            return None
+        bounded[key] = dict(spec, minLength=lo, maxLength=hi)
+        del closed[key]
+    if len(closed) == len(props) or not is_simple_schema(dict(schema, properties=closed)):
+        return None
+    result = dict(schema, properties=bounded, additionalProperties=False)
+    if name in {"plotToTarget", "plotToTargetBuggy"}:
+        result["minProperties"] = max(1, result.get("minProperties", 0))
+    return result
+
+
+def allowed_string(value):
+    return all(unicodedata.category(char) not in {"Cc", "Cs", "Zl", "Zp"} for char in value)
+
+
+PLOT_TOOLS = frozenset({"plotToTarget", "plotToTargetBuggy"})
+DESTINATION_FIELDS = frozenset({"system", "station", "body", "destination"})
+
+
+def _valid(name, args, schema, policy):
+    if not args.keys() <= schema.get("properties", {}).keys():
+        return False
+    if not is_valid_value(args, schema):
+        return False
+    if (policy is not None and name in PLOT_TOOLS and args.get("clear_nav_route") is not True
+            and not any(args.get(key) for key in DESTINATION_FIELDS)):
+        return False
+    return all(allowed_string(value) for key, value in args.items()
+               if is_open(schema["properties"][key]))
+
+
+def prompt(tools, utterance, neighbors, policy=None):
     lines = []
     offered = schemas(tools)
     for tool in tools:
         fn = tool["function"]
-        schema = offered[fn["name"]]
+        original = offered[fn["name"]]
+        schema = view(fn["name"], original, policy)
         fields = []
-        if is_simple_schema(schema):
+        if schema is not None:
             for key, spec in sorted(schema.get("properties", {}).items()):
                 optional = "" if key in schema.get("required", ()) else "?"
-                fields.append(f"{atom(key)}{optional}:{signature(spec)}")
-        description = fn.get("description", "").removesuffix(f" Parameter schema: {dump(schema)}")
+                kind = "verbatim-str" if is_open(spec) else signature(spec)
+                fields.append(f"{atom(key)}{optional}:{kind}")
+        description = fn.get("description", "").removesuffix(f" Parameter schema: {dump(original)}")
+        if policy is not None and schema is None:
+            fields.append("hint-only")
         lines.append(f"{fn['name']}({','.join(fields)}): {description}")
-    header = f"<|im_start|>system\n{SYSTEM}\nOffered tools:\n"
+    system = SYSTEM
+    if policy is not None:
+        system += (
+            " Copy verbatim-str values exactly from the current request, inside JSON quotes."
+            " A reference to an unnamed entity is missing an argument."
+            " Follow relevant lookup mappings for custom wording, including FALLBACK mappings."
+            " Explicit negation, chatter and unavailable actions still require FALLBACK."
+        )
+    header = f"<|im_start|>system\n{system}\nOffered tools:\n"
     catalog = "\n".join(lines).replace("<|", "<\\u007c").replace("<think>", "<\\u0074hink>")
     content = (user_message(utterance, neighbors) if neighbors else f"Request: {utterance}")
     content = content.replace("<|", "<\\u007c").replace("<think>", "<\\u0074hink>")
     return header + catalog + "<|im_end|>\n<|im_start|>user\n" + content + ASSISTANT
 
 
-def encode(decision, offered=None):
+def encode(decision, offered=None, policy=None):
     if decision is None:
         return "FALLBACK"
     if isinstance(decision, str):
         return "CALL " + decision
     name = decision["name"]
-    args = decision["arguments"] if offered is None or is_simple_schema(offered[name]) else {}
-    props = offered[name].get("properties", {}) if offered is not None else {}
+    schema = view(name, offered[name], policy) if offered is not None else None
+    args = decision["arguments"] if offered is None or schema is not None else {}
+    props = schema.get("properties", {}) if schema is not None else {}
+    if policy is not None and schema is not None and not _valid(name, args, schema, policy):
+        raise ValueError(f"Invalid arguments for {name}")
     return "CALL " + name + "".join(
-        f" {atom(key)}={value_text(value, props.get(key, {}))}" for key, value in sorted(args.items())
+        f" {atom(key)}={dump(value) if is_open(props.get(key)) else value_text(value, props.get(key, {}))}" for key, value in sorted(args.items())
     )
 
 
@@ -287,17 +391,17 @@ def read_value(text, pos, spec):
     return token, end
 
 
-def parse(text, offered):
+def parse(text, offered, policy=None):
     if text == "FALLBACK":
         return None
-    match = re.match(r"CALL ([\w.-]+)(?= |\Z)", text)
+    match = _CALL.match(text)
     if not match:
         raise ValueError("Expected CALL or FALLBACK")
     name = match[1]
     if name not in offered:
         return None
-    schema = offered[name]
-    if not is_simple_schema(schema):
+    schema = view(name, offered[name], policy)
+    if schema is None:
         return name if match.end() == len(text) else None
     props = schema.get("properties", {})
     args = {}
@@ -308,7 +412,9 @@ def parse(text, offered):
         key, pos = read_atom(text, pos + 1)
         if key in args or (args and key < next(reversed(args))) or not text.startswith("=", pos):
             raise ValueError("Expected sorted, unique key=value arguments")
+        if is_open(props.get(key)) and not text.startswith('"', pos + 1):
+            return None
         args[key], pos = read_value(text, pos + 1, props.get(key, {}))
-    if args.keys() <= props.keys() and is_valid_value(args, schema):
+    if _valid(name, args, schema, policy):
         return {"name": name, "arguments": args}
     return None
