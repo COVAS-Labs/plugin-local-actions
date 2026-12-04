@@ -174,7 +174,12 @@ class Retriever:
         vector = self.encoder.encode([utterance])[0]
         scores = self.matrix @ vector
         normalized = normalize_text(utterance)
-        active = {name: self.valid(name, dump(spec), policy) for name, spec in schemas(tools).items()}
+        active = {}
+        for name, spec in schemas(tools).items():
+            try:
+                active[name] = self.valid(name, dump(spec), policy)
+            except (ValueError, RecursionError):
+                active[name] = {}
 
         def rank(indices):
             indices = np.array(sorted(indices), dtype=np.intp)

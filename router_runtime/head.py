@@ -3,7 +3,7 @@ from collections import Counter
 import json
 import math
 
-from .codec import DEFAULT, is_open, view
+from .codec import DEFAULT, channel, property_spec, text_leaves, view
 
 
 DEFAULT_MIN_CONFIDENCE = 0.82
@@ -74,9 +74,9 @@ class SemanticSpanTracker:
                     overlaps_sem = True
                     if b == 0x22:
                         self.in_quote = True
-                    elif b == 0x5B:  # '['
+                    elif b in (0x5B, 0x7B):  # '['
                         self.bracket_depth += 1
-                    elif b == 0x5D:  # ']'
+                    elif b in (0x5D, 0x7D):  # ']'
                         self.bracket_depth -= 1
                 else:
                     if b == 0x20:  # space ends unquoted value
@@ -85,7 +85,7 @@ class SemanticSpanTracker:
                         overlaps_sem = True
                         if b == 0x22:
                             self.in_quote = True
-                        elif b == 0x5B:
+                        elif b in (0x5B, 0x7B):
                             self.bracket_depth += 1
             self.pos += 1
 
@@ -167,8 +167,8 @@ class SemanticSpanTrackerV3:
             if byte == 61 and not self.quoted:
                 raw = self.key.decode("utf-8")
                 self.field = json.loads(raw) if raw.startswith('"') else raw
-                spec = self.schema.get("properties", {}).get(self.field, {})
-                self.value_role = "open_string_value" if is_open(spec) else "closed_value"
+                spec = property_spec(self.schema, self.field)
+                self.value_role = channel(spec)
                 self.key.clear()
                 self.state = "value"
                 return "eq", None
@@ -179,16 +179,16 @@ class SemanticSpanTrackerV3:
             if byte == 32 and self.depth == 0:
                 self.state = "key"
                 return "key", None
-            if byte == 91:
+            if byte in (91, 123):
                 self.depth += 1
-            elif byte == 93:
+            elif byte in (93, 125):
                 self.depth -= 1
         self._quote(byte)
         return self.value_role, self.field
 
     def feed(self, piece: bytes) -> frozenset[str]:
         overlaps = {self._byte(byte) for byte in piece}
-        self.open_fields = frozenset(field for role, field in overlaps if role == "open_string_value")
+        self.open_fields = frozenset(field for role, field in overlaps if role in {"open_string_value", "open_value"})
         return frozenset(role for role, _ in overlaps)
 
 
@@ -237,8 +237,9 @@ class GateV3:
         means = self.open_mean_logprob
         if any(mean < self.open_cutoff for mean in means.values()):
             return "low_open_confidence"
-        if self.require_verbatim and means:
+        if self.require_verbatim and means and isinstance(decision, dict):
             args = decision["arguments"]
-            if any(args[field] not in utterance for field in means):
+            if any(text not in utterance for field in means for text in
+                   text_leaves(args[field], property_spec(self.tracker.schema, field))):
                 return "nonverbatim_open_value"
         return None

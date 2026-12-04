@@ -7,7 +7,7 @@ from threading import Lock
 from time import perf_counter
 from typing import Any, Literal
 
-from .codec import OPEN_STRING_TOOLS, Policy, is_open, parse, prompt, schemas, view
+from .codec import NAME_ONLY, Policy, parse, prompt, schemas
 from .feedback import prompt as feedback_prompt
 from .head import DEFAULT_MIN_CONFIDENCE, GateV3
 from .native import NativeBridge
@@ -71,13 +71,18 @@ class ActionRouter:
                  n_gpu_layers=-1, n_threads=4, n_ctx=4096, shortlist_limit=10,
                  exclude_exact=False, verbose=False, open_string_tools=None,
                  open_min_confidence=None, max_open_tokens=None, require_verbatim=None,
-                 min_neighbor_sim=_FROM_FREEZE):
+                 min_neighbor_sim=_FROM_FREEZE, blocked_open_tools=None):
         self.min_confidence = _resolve_min_confidence(freeze_path, min_confidence)
         freeze = (json.loads(Path(freeze_path).read_text(encoding="utf-8"))
                   if freeze_path is not None and Path(freeze_path).is_file() else {})
         self.policy = Policy(
-            freeze.get("open_string_tools", OPEN_STRING_TOOLS) if open_string_tools is None else open_string_tools,
-            freeze.get("max_string_len", 160),
+            open_string_tools=freeze.get("open_string_tools") if open_string_tools is None else open_string_tools,
+            max_string_len=freeze.get("max_string_len", 160),
+            blocked_open_tools=freeze.get("blocked_open_tools", NAME_ONLY) if blocked_open_tools is None
+            else blocked_open_tools,
+            max_depth=freeze.get("max_depth", 4),
+            max_items=freeze.get("max_items", 16),
+            max_additional_properties=freeze.get("max_additional_properties", 16),
         )
         self.open_min_confidence = float(freeze.get("c_open", -0.45) if open_min_confidence is None
                                          else open_min_confidence)
@@ -143,11 +148,7 @@ class ActionRouter:
         gate = GateV3(offered, self.policy, min_confidence=self.min_confidence,
                       open_min_confidence=self.open_min_confidence, max_open_tokens=self.max_open_tokens,
                       require_verbatim=self.require_verbatim)
-        max_open_fields = max((
-            sum(is_open(spec) for spec in (view(name, schema, self.policy) or {}).get("properties", {}).values())
-            for name, schema in offered.items()
-        ), default=0)
-        result = self.native.generate(grammar, limit=64 + max_open_fields * self.max_open_tokens,
+        result = self.native.generate(grammar, limit=192,
                                       abort=gate.abort_checker, need_masked=False)
         completion, output_tokens = result.completion, len(result.ids)
         confidence = gate.confidence if result.ids and result.aborted != "token0_fallback" else 0.0

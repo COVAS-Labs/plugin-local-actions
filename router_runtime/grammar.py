@@ -1,14 +1,19 @@
 """Compile offered schemas into the compact codec's canonical completion language."""
 import json
 from functools import lru_cache
+from math import ceil
 
-from .codec import DESTINATION_FIELDS, PLOT_TOOLS, atom, dump, is_open, is_valid_value, schemas, view
+from .codec import (DEFAULT, DESTINATION_FIELDS, PLOT_TOOLS, alternatives, atom,
+                    dump, is_valid_value, schemas, view)
 
 
+_GBNF_ESCAPES = {code: rf"\x{code:02x}" for code in range(32)}
+_GBNF_ESCAPES.update({ord('"'): r'\"', ord("\\"): r'\\'})
+
+
+@lru_cache(maxsize=2048)
 def literal(value):
-    escaped = [f"\\x{ord(char):02x}" if ord(char) < 32 else
-               json.dumps(char, ensure_ascii=False)[1:-1] for char in value]
-    return '"' + "".join(escaped) + '"'
+    return '"' + value.translate(_GBNF_ESCAPES) + '"'
 
 
 def digits(lo, hi):
@@ -50,52 +55,93 @@ def scalar_values(schema):
     kind = schema.get("type")
     if "const" in schema:
         values = [schema["const"]]
+        checks = {key: value for key, value in schema.items() if key != "const"}
     elif "enum" in schema:
         values = schema["enum"]
+        checks = {key: value for key, value in schema.items() if key != "enum"}
     elif kind == "boolean":
-        values = [True, False]
+        values, checks = [True, False], schema
     elif kind == "null":
-        values = [None]
+        values, checks = [None], schema
     else:
         return None
-    return tuple(sorted({dump(value) for value in values if is_valid_value(value, schema)}))
+    return tuple(sorted({dump(value) for value in values if is_valid_value(value, checks)}))
+
 
 
 class Compiler:
     def __init__(self):
         self.rules = []
+        self.names = {}
+        self.char = None
+        self.generic = lru_cache(None)(self.generic)
 
     def rule(self, alternatives):
         alternatives = list(alternatives)
         if not alternatives:
             return None
-        name = f"r-{len(self.rules)}"
-        self.rules.append(f"{name} ::= " + " | ".join(alternatives))
-        return name
+        expression = " | ".join(alternatives)
+        if expression not in self.names:
+            name = self.names[expression] = f"r-{len(self.rules)}"
+            self.rules.append(f"{name} ::= {expression}")
+        return self.names[expression]
 
-    def scalar(self, schema):
-        if is_open(schema):
-            return self.open_string(schema)
+    def value(self, schema, policy, remaining, *, json_context=False):
+        if schema is False:
+            return None
+        schema = {} if schema is True else schema
+        kind = schema.get("type")
         values = scalar_values(schema)
         if values is not None:
-            return self.rule(literal(atom(json.loads(value), schema)) for value in values)
-        lo, hi = schema["minimum"], schema["maximum"]
-        if "exclusiveMinimum" in schema:
-            lo = max(lo, int(schema["exclusiveMinimum"] // 1) + 1)
-        if "exclusiveMaximum" in schema:
-            from math import ceil
-            hi = min(hi, ceil(schema["exclusiveMaximum"]) - 1)
-        if "multipleOf" in schema:
-            return self.rule(literal(str(n)) for n in range(lo, hi + 1) if is_valid_value(n, schema))
-        return self.rule(integers(lo, hi))
+            return self.rule(literal(value if json_context else atom(json.loads(value), schema))
+                             for value in values)
+        if (branches := alternatives(schema)) is not None:
+            return self.rule(rule for branch in branches if (
+                rule := self.value(branch, policy, remaining, json_context=True)
+            ))
+        if kind == "string":
+            return self.open_string(schema, policy)
+        if kind == "integer":
+            lo, hi = schema.get("minimum"), schema.get("maximum")
+            if type(lo) is int and type(hi) is int and hi - lo <= 10_000:
+                if "multipleOf" in schema:
+                    return self.rule(literal(str(n)) for n in range(lo, hi + 1)
+                                     if is_valid_value(n, schema))
+                if "exclusiveMinimum" in schema:
+                    lo = max(lo, int(schema["exclusiveMinimum"] // 1) + 1)
+                if "exclusiveMaximum" in schema:
+                    hi = min(hi, ceil(schema["exclusiveMaximum"]) - 1)
+                return self.rule(integers(lo, hi))
+        if kind in {"integer", "number"}:
+            sign = '' if max(schema.get("minimum", -1), schema.get("exclusiveMinimum", -1)) >= 0 else '"-"? '
+            fraction = ' ("." [0-9]{1,6})?' if kind == "number" else ""
+            return self.rule([sign + '("0" | [1-9] [0-9]{0,9})' + fraction])
+        if kind == "array":
+            return self.array(schema, policy, remaining, json_context=json_context) if remaining else None
+        if kind == "object":
+            return self.object(schema, policy, remaining) if remaining else None
+        return self.generic(policy, remaining)
 
-    def open_string(self, schema):
-        char = self.rule([
-            r'[^"\\\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]',
-            literal(r'\"'),
-            literal(r'\\'),
-        ])
-        lo, hi = schema["minLength"], schema["maxLength"]
+    def generic(self, policy, remaining):
+        rules = ['"null"', '"true"', '"false"']
+        rules.append(self.value({"type": "number"}, policy, remaining))
+        rules.append(self.open_string({"minLength": 0}, policy))
+        if remaining:
+            rules.append(self.array({"items": True}, policy, remaining, json_context=True))
+            rules.append(self.object({"additionalProperties": True}, policy, remaining))
+        return self.rule(rules)
+
+    def open_string(self, schema, policy):
+        char = self.char
+        if char is None:
+            char = self.char = self.rule([
+                r'[^"\\\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]',
+                literal(r'\"'),
+                literal(r'\\'),
+            ])
+        lo, hi = schema.get("minLength", 0), schema.get("maxLength", policy.max_string_len)
+        if lo > hi:
+            return None
         body = self.large_repeat(char, lo, hi) if hi > 2000 else f"{char}{{{lo},{hi}}}"
         quote = literal('"')
         return self.rule([f"{quote} {body} {quote}"])
@@ -121,11 +167,18 @@ class Compiler:
         tail = f"{symbol}*" if maximum is None else upto(maximum - minimum)
         return " ".join([*fixed, tail])
 
-    def array(self, schema):
-        lo, hi = schema.get("minItems", 0), schema.get("maxItems")
-        items = schema["items"]
-        if schema.get("uniqueItems") and hi != 0:
-            values = scalar_values(items)
+    def array(self, schema, policy, remaining, *, json_context=False):
+        lo, hi = schema.get("minItems", 0), schema.get("maxItems", policy.max_items) if policy else schema.get("maxItems")
+        items = schema.get("items", True)
+        text = lambda value: dump(value) if json_context else atom(value, items)
+        values = scalar_values(items) if isinstance(items, dict) else None
+        if schema.get("uniqueItems") and hi != 0 and (
+            (values is not None and len(values) <= 8) or (
+                isinstance(items, dict) and items.get("type") == "integer"
+                and type(items.get("minimum")) is int and type(items.get("maximum")) is int
+                and items["maximum"] - items["minimum"] <= 7
+            )
+        ):
             if values is None:
                 values = tuple(str(i) for i in range(items["minimum"], items["maximum"] + 1)
                                if is_valid_value(i, items))
@@ -136,7 +189,7 @@ class Compiler:
 
             groups = {}
             for value in values:
-                groups.setdefault(identity(value), []).append(literal(atom(json.loads(value), items)))
+                groups.setdefault(identity(value), []).append(literal(text(json.loads(value))))
             choices = tuple(self.rule(group) for group in groups.values())
             hi = len(choices) if hi is None else min(hi, len(choices))
             if lo > hi:
@@ -156,7 +209,7 @@ class Compiler:
 
             return self.rule([f'"[" {tail(0)}'])
 
-        item = self.scalar(items)
+        item = self.value(items, policy or DEFAULT, remaining - 1, json_context=json_context)
         branches = ['"[]"'] if lo == 0 else []
         if item and (hi is None or hi > 0) and (hi is None or lo <= hi):
             low = max(lo - 1, 0)
@@ -172,50 +225,86 @@ class Compiler:
             branches.append(f'"[" {item}{suffix} "]"')
         return self.rule(branches)
 
-    def tool(self, name, schema, policy=None):
-        schema = view(name, schema, policy)
-        if schema is None:
-            return self.rule([literal(name)])
-        needs_destination = policy is not None and name in PLOT_TOOLS
-        required = set(schema.get("required", ()))
+    def object(self, schema, policy, remaining):
+        args = self.fields(schema, policy, remaining, compact=False)
+        return self.rule([f'"{{" {args} "}}"']) if args else None
+
+    def fields(self, schema, policy, remaining, *, compact, needs_destination=False):
         fields = schema.get("properties", {})
-        if required - fields.keys():
-            return None
-        minimum, maximum = schema.get("minProperties", 0), schema.get("maxProperties", len(fields))
+        required = set(schema.get("required", ()))
+        extra = schema.get("additionalProperties", False)
+        minimum = schema.get("minProperties", 0)
+        maximum = schema.get("maxProperties", len(fields) + (
+            policy.max_additional_properties if extra is not False else 0
+        ))
+        value_policy = policy or DEFAULT
         properties = [
-            (key, self.array(value) if value.get("type") == "array" else self.scalar(value))
+            (key, self.array(value, policy, remaining) if policy is None and value.get("type") == "array"
+             else self.value(value, value_policy, remaining - 1, json_context=not compact))
             for key, value in sorted(fields.items())
         ]
+        for key in sorted(required - fields.keys()):
+            if extra is False:
+                return None
+            properties.append((key, self.value(extra, value_policy, remaining - 1,
+                                               json_context=not compact)))
+        properties.sort()
+        extra_value = self.value(extra, value_policy, remaining - 1, json_context=not compact)
+        extra_field = None
+        if extra_value:
+            key_rule = self.open_string({}, value_policy)
+            extra_field = f"{key_rule} {literal('=' if compact else ':')} {extra_value}"
 
         @lru_cache(None)
-        def tail(index, count, has_target=False):
-            if index == len(properties):
-                return '""' if minimum <= count <= maximum and (has_target or not needs_destination) else None
-            key, value = properties[index]
+        def tail(index, count, has_target=False, extra_count=0):
             branches = []
-            if key not in required and (skip := tail(index + 1, count, has_target)):
-                branches.append(skip)
-            if value and count < maximum:
-                field = literal(" " + atom(key) + "=")
-                if needs_destination and key == "clear_nav_route" and not has_target:
-                    for flag in (True, False):
-                        if (is_valid_value(flag, fields[key])
-                                and (rest := tail(index + 1, count + 1, flag))):
-                            branches.append(f"{field} {literal(dump(flag))} {rest}")
-                elif (rest := tail(index + 1, count + 1, has_target or key in DESTINATION_FIELDS)):
-                    branches.append(f"{field} {value} {rest}")
+            if index == len(properties):
+                if minimum <= count <= maximum and (has_target or not needs_destination):
+                    branches.append('""')
+            else:
+                key, value = properties[index]
+                if key not in required and (skip := tail(index + 1, count, has_target, extra_count)):
+                    branches.append(skip)
+                if value and count < maximum:
+                    prefix = " " if compact else "," if count else ""
+                    field = literal(prefix + ((atom(key) if key in fields else dump(key)) + "=" if compact else dump(key) + ":"))
+                    target = has_target or key in DESTINATION_FIELDS
+                    if needs_destination and key == "clear_nav_route" and not has_target:
+                        for flag in (True, False):
+                            if (is_valid_value(flag, fields[key])
+                                    and (rest := tail(index + 1, count + 1, flag, extra_count))):
+                                branches.append(f"{field} {literal(dump(flag))} {rest}")
+                    elif (rest := tail(index + 1, count + 1, target if needs_destination else False, extra_count)):
+                        branches.append(f"{field} {value} {rest}")
+            if (extra_field and count < maximum and extra_count < value_policy.max_additional_properties
+                    and (rest := tail(index, count + 1, has_target, extra_count + 1))):
+                prefix = literal(" " if compact else "," if count else "")
+                branches.append(f"{prefix} {extra_field} {rest}")
             return self.rule(branches)
 
-        return self.rule([f"{literal(name)} {args}"]) if (args := tail(0, 0)) else None
+        return tail(0, 0)
+
+    def tool(self, name, schema, policy=None):
+        bounded = view(name, schema, policy)
+        if bounded is None:
+            return self.rule([literal(name)])
+        remaining = (policy or DEFAULT).max_depth + 1
+        args = self.fields(bounded, policy, remaining, compact=True,
+                           needs_destination=policy is not None and name in PLOT_TOOLS)
+        return self.rule([f"{literal(name)} {args}"]) if args else self.rule([literal(name)])
 
 
 def compile_grammar(tools, policy=None):
-    return _compile(dump(schemas(tools)), policy)
+    return _compile_offered(schemas(tools), policy)
 
 
 def _compile(catalog, policy=None):
+    return _compile_offered(json.loads(catalog), policy)
+
+
+def _compile_offered(offered, policy):
     compiler = Compiler()
-    alternatives = [rule for name, schema in json.loads(catalog).items()
+    alternatives = [rule for name, schema in sorted(offered.items())
                     if (rule := compiler.tool(name, schema, policy))]
     root = 'root ::= "FALLBACK"'
     if alternatives:

@@ -17,11 +17,8 @@
   "require_verbatim": true,
   "min_neighbor_sim": 0.82,
   "max_string_len": 160,
-  "open_string_tools": [
-    "plotToTarget",
-    "plotToTargetBuggy",
-    "web_search_agent",
-    "remember_memories",
-    "getVisuals"
+  "blocked_open_tools": [
+    "textMessage",
+    "generate_overlay_ui"
   ]
 }

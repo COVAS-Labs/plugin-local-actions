@@ -12,7 +12,8 @@ The provider's **Responses** settings let you customize these sentences. Leaving
 character prompt, the executed call and its result, and the latest request when present.
 This also covers actions triggered directly from the UI. Qwen uses the
 same loaded weights for both passes and disables the routing adapter while writing
-the reply. Enter text to use a fixed reply. Leaving the other fields empty gives an
+the reply. Generation has a 256-token budget, capped by the remaining context.
+Enter text to use a fixed reply. Leaving the other fields empty gives an
 empty response.
 
 | Setting | Default | When used |
@@ -31,15 +32,38 @@ empty response.
 | Tool shortlist size (`shortlist_limit`) | `10` (`0` keeps all offered tools) |
 | Confidence threshold (`min_confidence`) | `0.82` (`0.0`–`1.0`, minimum combined probability for the first token, tool name, and closed argument values) |
 
-The V3.1 policy in `model/freeze.json` allows verbatim text arguments for
-`plotToTarget`, `plotToTargetBuggy`, `web_search_agent`, `remember_memories`,
-and `getVisuals`. Strings use JSON quotes and contain at most 160 characters.
-Each string must appear verbatim in the request, use at most 64 generated tokens,
-and meet a mean raw token log probability of −0.45. A plot requires a named
-destination or `clear_nav_route=true`.
+The shipped V3.1 adapter uses offered tool schemas to compile compact calls.
+The router supports enums, constants, booleans, nulls, integers, numbers,
+strings, arrays, nested objects, and unions. It uses bare atoms for simple
+closed values and JSON for objects and free text. For example,
+`CALL setTimer label="tea" minutes=5.5`. Object keys are sorted and unique.
+The parser checks schema constraints such as numeric bounds, patterns,
+unique items, and exclusive `oneOf` matches before a call can execute.
 
-Remove a tool from `open_string_tools` and restart COVAS:NEXT to restrict that
-tool to name-only hints, which the plugin handles with its fallback response.
+Free-text leaves must appear verbatim in the request when `require_verbatim`
+is enabled. Open fields, including numbers and structured values, default to
+a minimum mean raw token log probability of −0.45 and a maximum of 64 tokens
+per field. The closed confidence gate includes the first token, tool name
+and finite fields. A plot requires a named destination or
+`clear_nav_route=true`.
+
+Add a tool name to `blocked_open_tools` in `model/freeze.json` and restart
+COVAS:NEXT to restrict that tool to name-only hints. The default denylist
+contains `textMessage` and `generate_overlay_ui`. Existing configurations
+can still specify `open_string_tools`. When explicitly set, it limits tools
+with free-text fields to those listed. The denylist takes precedence.
+Unsupported schemas such as references and recursive definitions also
+yield name-only hints, which the plugin handles with its fallback response.
+
+Structured values default to four levels of nesting, 16 items per array
+when no schema maximum is supplied, and 16 additional properties per
+object. Open strings default to 160 characters and exclude control
+characters and surrogates. Top-level schemas with declared properties
+accept extra keys only with an explicit schema for those keys. Top-level
+map schemas can opt in with `additionalProperties: true` or a value schema.
+The generation grammar uses up to 10 integer digits and six fractional
+digits for open numbers.
+
 Lookup examples need at least 0.82 cosine similarity to influence the shortlist
 or appear in the model prompt. Set `min_neighbor_sim` to `null` to disable the
 similarity threshold.
@@ -64,7 +88,7 @@ through the bundled llama.cpp bridge and require no extra Python packages.
 
 ## Lookup examples
 
-`lookup.json` ships with a small curated starter set of voice examples and lets you
+`lookup.json` ships with curated voice examples and lets you
 steer or override mistakes at runtime without retraining the model. The file contains
 an `entries` array with one `utterance` and `decision` per example. Exact normalized
 utterances are matched directly in production, and nearby phrasings are retrieved as

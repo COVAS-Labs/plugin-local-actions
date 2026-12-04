@@ -225,6 +225,3886 @@
     {
       "utterance": "that was awesome",
       "decision": null
+    },
+    {
+      "utterance": "fire primary weapon",
+      "decision": {
+        "name": "fireWeapons",
+        "arguments": {
+          "weaponType": "primary",
+          "action": "fire"
+        }
+      }
+    },
+    {
+      "utterance": "fire",
+      "decision": {
+        "name": "fireWeapons",
+        "arguments": {
+          "weaponType": "primary",
+          "action": "fire"
+        }
+      }
+    },
+    {
+      "utterance": "fire secondary",
+      "decision": {
+        "name": "fireWeapons",
+        "arguments": {
+          "weaponType": "secondary",
+          "action": "fire"
+        }
+      }
+    },
+    {
+      "utterance": "fire missiles",
+      "decision": {
+        "name": "fireWeapons",
+        "arguments": {
+          "weaponType": "secondary",
+          "action": "fire"
+        }
+      }
+    },
+    {
+      "utterance": "start firing",
+      "decision": {
+        "name": "fireWeapons",
+        "arguments": {
+          "weaponType": "primary",
+          "action": "start"
+        }
+      }
+    },
+    {
+      "utterance": "open fire",
+      "decision": {
+        "name": "fireWeapons",
+        "arguments": {
+          "weaponType": "primary",
+          "action": "start"
+        }
+      }
+    },
+    {
+      "utterance": "stop firing",
+      "decision": {
+        "name": "fireWeapons",
+        "arguments": {
+          "weaponType": "primary",
+          "action": "stop"
+        }
+      }
+    },
+    {
+      "utterance": "cease fire",
+      "decision": {
+        "name": "fireWeapons",
+        "arguments": {
+          "weaponType": "primary",
+          "action": "stop"
+        }
+      }
+    },
+    {
+      "utterance": "weapons fire",
+      "decision": {
+        "name": "fireWeapons",
+        "arguments": {
+          "weaponType": "primary",
+          "action": "fire"
+        }
+      }
+    },
+    {
+      "utterance": "engage weapons",
+      "decision": {
+        "name": "fireWeapons",
+        "arguments": {
+          "weaponType": "primary",
+          "action": "fire"
+        }
+      }
+    },
+    {
+      "utterance": "discovery scanner",
+      "decision": {
+        "name": "fireWeapons",
+        "arguments": {
+          "weaponType": "discovery_scanner",
+          "action": "fire"
+        }
+      }
+    },
+    {
+      "utterance": "honk",
+      "decision": {
+        "name": "fireWeapons",
+        "arguments": {
+          "weaponType": "discovery_scanner",
+          "action": "fire"
+        }
+      }
+    },
+    {
+      "utterance": "full stop",
+      "decision": {
+        "name": "setSpeed",
+        "arguments": {
+          "speed": "Zero"
+        }
+      }
+    },
+    {
+      "utterance": "half speed",
+      "decision": {
+        "name": "setSpeed",
+        "arguments": {
+          "speed": "50"
+        }
+      }
+    },
+    {
+      "utterance": "full speed",
+      "decision": {
+        "name": "setSpeed",
+        "arguments": {
+          "speed": "100"
+        }
+      }
+    },
+    {
+      "utterance": "reverse",
+      "decision": {
+        "name": "setSpeed",
+        "arguments": {
+          "speed": "Minus100"
+        }
+      }
+    },
+    {
+      "utterance": "heat sink",
+      "decision": {
+        "name": "deployHeatSink",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "deploy heat sink",
+      "decision": {
+        "name": "deployHeatSink",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "use heat sink",
+      "decision": {
+        "name": "deployHeatSink",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "activate heat sink",
+      "decision": {
+        "name": "deployHeatSink",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "heatsink",
+      "decision": {
+        "name": "deployHeatSink",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "deploy heatsink",
+      "decision": {
+        "name": "deployHeatSink",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "cooling",
+      "decision": {
+        "name": "deployHeatSink",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "hardpoints",
+      "decision": {
+        "name": "deployHardpointToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "deploy hardpoints",
+      "decision": {
+        "name": "deployHardpointToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "retract hardpoints",
+      "decision": {
+        "name": "deployHardpointToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "toggle hardpoints",
+      "decision": {
+        "name": "deployHardpointToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "hardpoints up",
+      "decision": {
+        "name": "deployHardpointToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "hardpoints down",
+      "decision": {
+        "name": "deployHardpointToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "weapons out",
+      "decision": {
+        "name": "deployHardpointToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "weapons away",
+      "decision": {
+        "name": "deployHardpointToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "balance power",
+      "decision": {
+        "name": "managePowerDistribution",
+        "arguments": {
+          "power_category": [
+            "Engines",
+            "Weapons",
+            "Systems"
+          ],
+          "balance_power": true
+        }
+      }
+    },
+    {
+      "utterance": "reset power",
+      "decision": {
+        "name": "managePowerDistribution",
+        "arguments": {
+          "power_category": [
+            "Engines",
+            "Weapons",
+            "Systems"
+          ],
+          "balance_power": true
+        }
+      }
+    },
+    {
+      "utterance": "four pips to engines",
+      "decision": {
+        "name": "managePowerDistribution",
+        "arguments": {
+          "power_category": [
+            "Engines"
+          ],
+          "pips": [
+            4
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "four pips to weapons",
+      "decision": {
+        "name": "managePowerDistribution",
+        "arguments": {
+          "power_category": [
+            "Weapons"
+          ],
+          "pips": [
+            4
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "four pips to systems",
+      "decision": {
+        "name": "managePowerDistribution",
+        "arguments": {
+          "power_category": [
+            "Systems"
+          ],
+          "pips": [
+            4
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "max engines",
+      "decision": {
+        "name": "managePowerDistribution",
+        "arguments": {
+          "power_category": [
+            "Engines"
+          ],
+          "pips": [
+            4
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "max weapons",
+      "decision": {
+        "name": "managePowerDistribution",
+        "arguments": {
+          "power_category": [
+            "Weapons"
+          ],
+          "pips": [
+            4
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "max systems",
+      "decision": {
+        "name": "managePowerDistribution",
+        "arguments": {
+          "power_category": [
+            "Systems"
+          ],
+          "pips": [
+            4
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "pips to engines",
+      "decision": {
+        "name": "managePowerDistribution",
+        "arguments": {
+          "power_category": [
+            "Engines"
+          ],
+          "pips": [
+            2
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "pips to weapons",
+      "decision": {
+        "name": "managePowerDistribution",
+        "arguments": {
+          "power_category": [
+            "Weapons"
+          ],
+          "pips": [
+            2
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "pips to systems",
+      "decision": {
+        "name": "managePowerDistribution",
+        "arguments": {
+          "power_category": [
+            "Systems"
+          ],
+          "pips": [
+            2
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "clear nav route",
+      "decision": {
+        "name": "plotToTarget",
+        "arguments": {
+          "clear_nav_route": true
+        }
+      }
+    },
+    {
+      "utterance": "clear navigation route",
+      "decision": {
+        "name": "plotToTarget",
+        "arguments": {
+          "clear_nav_route": true
+        }
+      }
+    },
+    {
+      "utterance": "galaxy map",
+      "decision": {
+        "name": "galaxyMapOpenOrClose",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "open galaxy map",
+      "decision": {
+        "name": "galaxyMapOpenOrClose",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "close galaxy map",
+      "decision": {
+        "name": "galaxyMapOpenOrClose",
+        "arguments": {
+          "desired_state": "close"
+        }
+      }
+    },
+    {
+      "utterance": "galmap",
+      "decision": {
+        "name": "galaxyMapOpenOrClose",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "star map",
+      "decision": {
+        "name": "galaxyMapOpenOrClose",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "show galaxy map",
+      "decision": {
+        "name": "galaxyMapOpenOrClose",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "nav map",
+      "decision": {
+        "name": "galaxyMapOpenOrClose",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "system map",
+      "decision": {
+        "name": "systemMapOpenOrClose",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "open system map",
+      "decision": {
+        "name": "systemMapOpenOrClose",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "close system map",
+      "decision": {
+        "name": "systemMapOpenOrClose",
+        "arguments": {
+          "desired_state": "close"
+        }
+      }
+    },
+    {
+      "utterance": "orrery",
+      "decision": {
+        "name": "systemMapOpenOrClose",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "local map",
+      "decision": {
+        "name": "systemMapOpenOrClose",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "sysmap",
+      "decision": {
+        "name": "systemMapOpenOrClose",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "show system map",
+      "decision": {
+        "name": "systemMapOpenOrClose",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "next target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "next"
+        }
+      }
+    },
+    {
+      "utterance": "previous target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "previous"
+        }
+      }
+    },
+    {
+      "utterance": "highest threat",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "highest_threat"
+        }
+      }
+    },
+    {
+      "utterance": "target highest threat",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "highest_threat"
+        }
+      }
+    },
+    {
+      "utterance": "target biggest threat",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "highest_threat"
+        }
+      }
+    },
+    {
+      "utterance": "target enemy",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "next_hostile"
+        }
+      }
+    },
+    {
+      "utterance": "cycle target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "next"
+        }
+      }
+    },
+    {
+      "utterance": "select target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "next"
+        }
+      }
+    },
+    {
+      "utterance": "next hostile",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "next_hostile"
+        }
+      }
+    },
+    {
+      "utterance": "next enemy",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "next_hostile"
+        }
+      }
+    },
+    {
+      "utterance": "cycle hostile",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "next_hostile"
+        }
+      }
+    },
+    {
+      "utterance": "hostile target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "next_hostile"
+        }
+      }
+    },
+    {
+      "utterance": "previous hostile",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "previous_hostile"
+        }
+      }
+    },
+    {
+      "utterance": "previous enemy",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "previous_hostile"
+        }
+      }
+    },
+    {
+      "utterance": "first wingman",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_1"
+        }
+      }
+    },
+    {
+      "utterance": "target first wingman",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_1"
+        }
+      }
+    },
+    {
+      "utterance": "first wingmate",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_1"
+        }
+      }
+    },
+    {
+      "utterance": "target first wingmate",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_1"
+        }
+      }
+    },
+    {
+      "utterance": "first teammate",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_1"
+        }
+      }
+    },
+    {
+      "utterance": "target first teammate",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_1"
+        }
+      }
+    },
+    {
+      "utterance": "second wingman",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_2"
+        }
+      }
+    },
+    {
+      "utterance": "target second wingman",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_2"
+        }
+      }
+    },
+    {
+      "utterance": "second wingmate",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_2"
+        }
+      }
+    },
+    {
+      "utterance": "target second wingmate",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_2"
+        }
+      }
+    },
+    {
+      "utterance": "second teammate",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_2"
+        }
+      }
+    },
+    {
+      "utterance": "target second teammate",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_2"
+        }
+      }
+    },
+    {
+      "utterance": "third wingman",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_3"
+        }
+      }
+    },
+    {
+      "utterance": "target third wingman",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_3"
+        }
+      }
+    },
+    {
+      "utterance": "third wingmate",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_3"
+        }
+      }
+    },
+    {
+      "utterance": "target third wingmate",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_3"
+        }
+      }
+    },
+    {
+      "utterance": "third teammate",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_3"
+        }
+      }
+    },
+    {
+      "utterance": "target third teammate",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_3"
+        }
+      }
+    },
+    {
+      "utterance": "first wingman target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_1_target"
+        }
+      }
+    },
+    {
+      "utterance": "target first wingman's target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_1_target"
+        }
+      }
+    },
+    {
+      "utterance": "first wingmate target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_1_target"
+        }
+      }
+    },
+    {
+      "utterance": "target first wingmate's target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_1_target"
+        }
+      }
+    },
+    {
+      "utterance": "first teammate target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_1_target"
+        }
+      }
+    },
+    {
+      "utterance": "target first teammate's target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_1_target"
+        }
+      }
+    },
+    {
+      "utterance": "second wingman target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_2_target"
+        }
+      }
+    },
+    {
+      "utterance": "target second wingman's target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_2_target"
+        }
+      }
+    },
+    {
+      "utterance": "second wingmate target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_2_target"
+        }
+      }
+    },
+    {
+      "utterance": "target second wingmate's target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_2_target"
+        }
+      }
+    },
+    {
+      "utterance": "second teammate target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_2_target"
+        }
+      }
+    },
+    {
+      "utterance": "target second teammate's target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_2_target"
+        }
+      }
+    },
+    {
+      "utterance": "third wingman target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_3_target"
+        }
+      }
+    },
+    {
+      "utterance": "target third wingman's target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_3_target"
+        }
+      }
+    },
+    {
+      "utterance": "third wingmate target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_3_target"
+        }
+      }
+    },
+    {
+      "utterance": "target third wingmate's target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_3_target"
+        }
+      }
+    },
+    {
+      "utterance": "third teammate target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_3_target"
+        }
+      }
+    },
+    {
+      "utterance": "target third teammate's target",
+      "decision": {
+        "name": "targetShip",
+        "arguments": {
+          "mode": "wingman_3_target"
+        }
+      }
+    },
+    {
+      "utterance": "wing nav lock",
+      "decision": {
+        "name": "toggleWingNavLock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "disable wing nav lock",
+      "decision": {
+        "name": "toggleWingNavLock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "disengage wing nav lock",
+      "decision": {
+        "name": "toggleWingNavLock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "enable wing nav lock",
+      "decision": {
+        "name": "toggleWingNavLock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "engage wing nav lock",
+      "decision": {
+        "name": "toggleWingNavLock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "toggle wing nav lock",
+      "decision": {
+        "name": "toggleWingNavLock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "wing navigation lock",
+      "decision": {
+        "name": "toggleWingNavLock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "wing nav",
+      "decision": {
+        "name": "toggleWingNavLock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "nav lock",
+      "decision": {
+        "name": "toggleWingNavLock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "navigation lock",
+      "decision": {
+        "name": "toggleWingNavLock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "wing follow",
+      "decision": {
+        "name": "toggleWingNavLock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "follow wing",
+      "decision": {
+        "name": "toggleWingNavLock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "next fire group",
+      "decision": {
+        "name": "cycle_fire_group",
+        "arguments": {
+          "direction": "next"
+        }
+      }
+    },
+    {
+      "utterance": "previous fire group",
+      "decision": {
+        "name": "cycle_fire_group",
+        "arguments": {
+          "direction": "previous"
+        }
+      }
+    },
+    {
+      "utterance": "select next fire group",
+      "decision": {
+        "name": "cycle_fire_group",
+        "arguments": {
+          "direction": "next"
+        }
+      }
+    },
+    {
+      "utterance": "select previous fire group",
+      "decision": {
+        "name": "cycle_fire_group",
+        "arguments": {
+          "direction": "previous"
+        }
+      }
+    },
+    {
+      "utterance": "combat mode",
+      "decision": {
+        "name": "Change_ship_HUD_mode",
+        "arguments": {
+          "hud mode": "combat"
+        }
+      }
+    },
+    {
+      "utterance": "analysis mode",
+      "decision": {
+        "name": "Change_ship_HUD_mode",
+        "arguments": {
+          "hud mode": "analysis"
+        }
+      }
+    },
+    {
+      "utterance": "switch to combat",
+      "decision": {
+        "name": "Change_ship_HUD_mode",
+        "arguments": {
+          "hud mode": "combat"
+        }
+      }
+    },
+    {
+      "utterance": "switch to analysis",
+      "decision": {
+        "name": "Change_ship_HUD_mode",
+        "arguments": {
+          "hud mode": "analysis"
+        }
+      }
+    },
+    {
+      "utterance": "toggle hud mode",
+      "decision": {
+        "name": "Change_ship_HUD_mode",
+        "arguments": {
+          "hud mode": "toggle"
+        }
+      }
+    },
+    {
+      "utterance": "hud mode",
+      "decision": {
+        "name": "Change_ship_HUD_mode",
+        "arguments": {
+          "hud mode": "toggle"
+        }
+      }
+    },
+    {
+      "utterance": "change hud",
+      "decision": {
+        "name": "Change_ship_HUD_mode",
+        "arguments": {
+          "hud mode": "toggle"
+        }
+      }
+    },
+    {
+      "utterance": "ship light",
+      "decision": {
+        "name": "shipSpotLightToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "lights",
+      "decision": {
+        "name": "shipSpotLightToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "lights on",
+      "decision": {
+        "name": "shipSpotLightToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "turn on lights",
+      "decision": {
+        "name": "shipSpotLightToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "lights off",
+      "decision": {
+        "name": "shipSpotLightToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "toggle lights",
+      "decision": {
+        "name": "shipSpotLightToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "toggle the lights",
+      "decision": {
+        "name": "shipSpotLightToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "chaff",
+      "decision": {
+        "name": "fireChaffLauncher",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "fire chaff",
+      "decision": {
+        "name": "fireChaffLauncher",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "launch chaff",
+      "decision": {
+        "name": "fireChaffLauncher",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "deploy chaff",
+      "decision": {
+        "name": "fireChaffLauncher",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "countermeasures",
+      "decision": {
+        "name": "fireChaffLauncher",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "evade",
+      "decision": {
+        "name": "fireChaffLauncher",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "engine boost",
+      "decision": {
+        "name": "engineBoost",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "boost",
+      "decision": {
+        "name": "engineBoost",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "boost engines",
+      "decision": {
+        "name": "engineBoost",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "use boost",
+      "decision": {
+        "name": "engineBoost",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "nightvision",
+      "decision": {
+        "name": "nightVisionToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "night vision",
+      "decision": {
+        "name": "nightVisionToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "toggle nightvision",
+      "decision": {
+        "name": "nightVisionToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "thermal vision",
+      "decision": {
+        "name": "nightVisionToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "enhanced vision",
+      "decision": {
+        "name": "nightVisionToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "infrared",
+      "decision": {
+        "name": "nightVisionToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "target drive",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Drive"
+        }
+      }
+    },
+    {
+      "utterance": "target drives",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Drive"
+        }
+      }
+    },
+    {
+      "utterance": "target power distributor",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Power Distributor"
+        }
+      }
+    },
+    {
+      "utterance": "target distributor",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Power Distributor"
+        }
+      }
+    },
+    {
+      "utterance": "target shields",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Shield Generator"
+        }
+      }
+    },
+    {
+      "utterance": "target shield generator",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Shield Generator"
+        }
+      }
+    },
+    {
+      "utterance": "target life support",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Life Support"
+        }
+      }
+    },
+    {
+      "utterance": "target frame shift drive",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "FSD"
+        }
+      }
+    },
+    {
+      "utterance": "target fsd",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "FSD"
+        }
+      }
+    },
+    {
+      "utterance": "target power",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Power Plant"
+        }
+      }
+    },
+    {
+      "utterance": "target power plant",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Power Plant"
+        }
+      }
+    },
+    {
+      "utterance": "target the drive",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Drive"
+        }
+      }
+    },
+    {
+      "utterance": "target the drives",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Drive"
+        }
+      }
+    },
+    {
+      "utterance": "target the power distributor",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Power Distributor"
+        }
+      }
+    },
+    {
+      "utterance": "target the distributor",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Power Distributor"
+        }
+      }
+    },
+    {
+      "utterance": "target the shields",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Shield Generator"
+        }
+      }
+    },
+    {
+      "utterance": "target the shield generator",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Shield Generator"
+        }
+      }
+    },
+    {
+      "utterance": "target the life support",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Life Support"
+        }
+      }
+    },
+    {
+      "utterance": "target the frame shift drive",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "FSD"
+        }
+      }
+    },
+    {
+      "utterance": "target the fsd",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "FSD"
+        }
+      }
+    },
+    {
+      "utterance": "target the power",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Power Plant"
+        }
+      }
+    },
+    {
+      "utterance": "target the power plant",
+      "decision": {
+        "name": "targetSubmodule",
+        "arguments": {
+          "subsystem": "Power Plant"
+        }
+      }
+    },
+    {
+      "utterance": "ecm",
+      "decision": {
+        "name": "chargeECM",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "charge ecm",
+      "decision": {
+        "name": "chargeECM",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "electronic countermeasures",
+      "decision": {
+        "name": "chargeECM",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "activate ecm",
+      "decision": {
+        "name": "chargeECM",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "ecm blast",
+      "decision": {
+        "name": "chargeECM",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "disrupt",
+      "decision": {
+        "name": "chargeECM",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "field neutraliser",
+      "decision": {
+        "name": "chargeFieldNeutraliser",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "charge field neutraliser",
+      "decision": {
+        "name": "chargeFieldNeutraliser",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "shutdown field neutraliser",
+      "decision": {
+        "name": "chargeFieldNeutraliser",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "activate field neutraliser",
+      "decision": {
+        "name": "chargeFieldNeutraliser",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "neutralise shutdown field",
+      "decision": {
+        "name": "chargeFieldNeutraliser",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "neutraliser",
+      "decision": {
+        "name": "chargeFieldNeutraliser",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "launch npc fighter",
+      "decision": {
+        "name": "npcOrder",
+        "arguments": {
+          "orders": [
+            "LaunchFighter1"
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "deploy npc fighter",
+      "decision": {
+        "name": "npcOrder",
+        "arguments": {
+          "orders": [
+            "LaunchFighter1"
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "deploy srv",
+      "decision": {
+        "name": "deploySRV",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "launch srv",
+      "decision": {
+        "name": "deploySRV",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "disembark",
+      "decision": {
+        "name": "disembark",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "exit vehicle",
+      "decision": {
+        "name": "disembark",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "leave vehicle",
+      "decision": {
+        "name": "disembark",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "jump",
+      "decision": {
+        "name": "FsdJump",
+        "arguments": {
+          "jump_type": "auto"
+        }
+      }
+    },
+    {
+      "utterance": "engage fsd",
+      "decision": {
+        "name": "FsdJump",
+        "arguments": {
+          "jump_type": "auto"
+        }
+      }
+    },
+    {
+      "utterance": "frame shift drive",
+      "decision": {
+        "name": "FsdJump",
+        "arguments": {
+          "jump_type": "auto"
+        }
+      }
+    },
+    {
+      "utterance": "jump to next system",
+      "decision": {
+        "name": "FsdJump",
+        "arguments": {
+          "jump_type": "next_system"
+        }
+      }
+    },
+    {
+      "utterance": "hyperspace jump",
+      "decision": {
+        "name": "FsdJump",
+        "arguments": {
+          "jump_type": "next_system"
+        }
+      }
+    },
+    {
+      "utterance": "supercruise",
+      "decision": {
+        "name": "FsdJump",
+        "arguments": {
+          "jump_type": "supercruise"
+        }
+      }
+    },
+    {
+      "utterance": "enter supercruise",
+      "decision": {
+        "name": "FsdJump",
+        "arguments": {
+          "jump_type": "supercruise"
+        }
+      }
+    },
+    {
+      "utterance": "punch it",
+      "decision": {
+        "name": "FsdJump",
+        "arguments": {
+          "jump_type": "auto"
+        }
+      }
+    },
+    {
+      "utterance": "let's go",
+      "decision": {
+        "name": "FsdJump",
+        "arguments": {
+          "jump_type": "auto"
+        }
+      }
+    },
+    {
+      "utterance": "next system",
+      "decision": {
+        "name": "target_next_system_in_route",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "target next system",
+      "decision": {
+        "name": "target_next_system_in_route",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "next destination",
+      "decision": {
+        "name": "target_next_system_in_route",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "next waypoint",
+      "decision": {
+        "name": "target_next_system_in_route",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "continue route",
+      "decision": {
+        "name": "target_next_system_in_route",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "next in route",
+      "decision": {
+        "name": "target_next_system_in_route",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "cargo scoop",
+      "decision": {
+        "name": "toggleCargoScoop",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "scoop",
+      "decision": {
+        "name": "toggleCargoScoop",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "deploy scoop",
+      "decision": {
+        "name": "toggleCargoScoop",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "retract scoop",
+      "decision": {
+        "name": "toggleCargoScoop",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "toggle scoop",
+      "decision": {
+        "name": "toggleCargoScoop",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "open cargo scoop",
+      "decision": {
+        "name": "toggleCargoScoop",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "close cargo scoop",
+      "decision": {
+        "name": "toggleCargoScoop",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "eject cargo",
+      "decision": {
+        "name": "ejectAllCargo",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "dump cargo",
+      "decision": {
+        "name": "ejectAllCargo",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "jettison cargo",
+      "decision": {
+        "name": "ejectAllCargo",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "drop cargo",
+      "decision": {
+        "name": "ejectAllCargo",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "emergency cargo drop",
+      "decision": {
+        "name": "ejectAllCargo",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "purge cargo",
+      "decision": {
+        "name": "ejectAllCargo",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "landing gear",
+      "decision": {
+        "name": "landingGearToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "gear",
+      "decision": {
+        "name": "landingGearToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "deploy gear",
+      "decision": {
+        "name": "landingGearToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "retract gear",
+      "decision": {
+        "name": "landingGearToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "landing gear up",
+      "decision": {
+        "name": "landingGearToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "landing gear down",
+      "decision": {
+        "name": "landingGearToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "gear up",
+      "decision": {
+        "name": "landingGearToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "gear down",
+      "decision": {
+        "name": "landingGearToggle",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "shield cell",
+      "decision": {
+        "name": "useShieldCell",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "use shield cell",
+      "decision": {
+        "name": "useShieldCell",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "scb",
+      "decision": {
+        "name": "useShieldCell",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "activate scb",
+      "decision": {
+        "name": "useShieldCell",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "shield boost",
+      "decision": {
+        "name": "useShieldCell",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "repair shields",
+      "decision": {
+        "name": "useShieldCell",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "restore shields",
+      "decision": {
+        "name": "useShieldCell",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "request docking",
+      "decision": {
+        "name": "requestDocking",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "dock",
+      "decision": {
+        "name": "requestDocking",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "docking request",
+      "decision": {
+        "name": "requestDocking",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "permission to dock",
+      "decision": {
+        "name": "requestDocking",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "requesting docking",
+      "decision": {
+        "name": "requestDocking",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "docking permission",
+      "decision": {
+        "name": "requestDocking",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "undock",
+      "decision": {
+        "name": "liftoff",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "launch",
+      "decision": {
+        "name": "liftoff",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "depart",
+      "decision": {
+        "name": "liftoff",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "leave station",
+      "decision": {
+        "name": "liftoff",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "takeoff",
+      "decision": {
+        "name": "liftoff",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "disengage",
+      "decision": {
+        "name": "liftoff",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "liftoff",
+      "decision": {
+        "name": "liftoff",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "rearm",
+      "decision": {
+        "name": "stationServices",
+        "arguments": {
+          "service": [
+            "rearm"
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "refuel",
+      "decision": {
+        "name": "stationServices",
+        "arguments": {
+          "service": [
+            "refuel"
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "repair",
+      "decision": {
+        "name": "stationServices",
+        "arguments": {
+          "service": [
+            "repair"
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "request docking",
+      "decision": {
+        "name": "fighterRequestDock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "dock",
+      "decision": {
+        "name": "fighterRequestDock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "docking request",
+      "decision": {
+        "name": "fighterRequestDock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "permission to dock",
+      "decision": {
+        "name": "fighterRequestDock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "requesting docking",
+      "decision": {
+        "name": "fighterRequestDock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "docking permission",
+      "decision": {
+        "name": "fighterRequestDock",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "request docking",
+      "decision": {
+        "name": "requestDockingNomad",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "dock with ship",
+      "decision": {
+        "name": "requestDockingNomad",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "return to ship",
+      "decision": {
+        "name": "requestDockingNomad",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "recall ship",
+      "decision": {
+        "name": "recallDismissShipNomad",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "dismiss ship",
+      "decision": {
+        "name": "recallDismissShipNomad",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "dock srv",
+      "decision": {
+        "name": "dockSRV",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "return to ship",
+      "decision": {
+        "name": "dockSRV",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "drive assist",
+      "decision": {
+        "name": "toggleDriveAssist",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "toggle drive assist",
+      "decision": {
+        "name": "toggleDriveAssist",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "assistance",
+      "decision": {
+        "name": "toggleDriveAssist",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "auto drive",
+      "decision": {
+        "name": "toggleDriveAssist",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "driving assistance",
+      "decision": {
+        "name": "toggleDriveAssist",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "stability",
+      "decision": {
+        "name": "toggleDriveAssist",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "fire srv weapons",
+      "decision": {
+        "name": "fireWeaponsBuggy",
+        "arguments": {
+          "weaponType": "primary",
+          "action": "fire"
+        }
+      }
+    },
+    {
+      "utterance": "shoot",
+      "decision": {
+        "name": "fireWeaponsBuggy",
+        "arguments": {
+          "weaponType": "primary",
+          "action": "fire"
+        }
+      }
+    },
+    {
+      "utterance": "fire plasma",
+      "decision": {
+        "name": "fireWeaponsBuggy",
+        "arguments": {
+          "weaponType": "primary",
+          "action": "fire"
+        }
+      }
+    },
+    {
+      "utterance": "fire missiles",
+      "decision": {
+        "name": "fireWeaponsBuggy",
+        "arguments": {
+          "weaponType": "secondary",
+          "action": "fire"
+        }
+      }
+    },
+    {
+      "utterance": "srv weapons",
+      "decision": {
+        "name": "fireWeaponsBuggy",
+        "arguments": {
+          "weaponType": "primary",
+          "action": "fire"
+        }
+      }
+    },
+    {
+      "utterance": "engage weapons",
+      "decision": {
+        "name": "fireWeaponsBuggy",
+        "arguments": {
+          "weaponType": "primary",
+          "action": "fire"
+        }
+      }
+    },
+    {
+      "utterance": "auto brake",
+      "decision": {
+        "name": "autoBreak",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "toggle brake",
+      "decision": {
+        "name": "autoBreak",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "automatic braking",
+      "decision": {
+        "name": "autoBreak",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "brake assist",
+      "decision": {
+        "name": "autoBreak",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "handbrake",
+      "decision": {
+        "name": "autoBreak",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "parking brake",
+      "decision": {
+        "name": "autoBreak",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "lights",
+      "decision": {
+        "name": "headlights",
+        "arguments": {
+          "desired_state": "toggle"
+        }
+      }
+    },
+    {
+      "utterance": "headlights",
+      "decision": {
+        "name": "headlights",
+        "arguments": {
+          "desired_state": "toggle"
+        }
+      }
+    },
+    {
+      "utterance": "toggle lights",
+      "decision": {
+        "name": "headlights",
+        "arguments": {
+          "desired_state": "toggle"
+        }
+      }
+    },
+    {
+      "utterance": "lights on",
+      "decision": {
+        "name": "headlights",
+        "arguments": {
+          "desired_state": "high"
+        }
+      }
+    },
+    {
+      "utterance": "lights off",
+      "decision": {
+        "name": "headlights",
+        "arguments": {
+          "desired_state": "off"
+        }
+      }
+    },
+    {
+      "utterance": "bright lights",
+      "decision": {
+        "name": "headlights",
+        "arguments": {
+          "desired_state": "high"
+        }
+      }
+    },
+    {
+      "utterance": "dim lights",
+      "decision": {
+        "name": "headlights",
+        "arguments": {
+          "desired_state": "low"
+        }
+      }
+    },
+    {
+      "utterance": "full beam",
+      "decision": {
+        "name": "headlights",
+        "arguments": {
+          "desired_state": "high"
+        }
+      }
+    },
+    {
+      "utterance": "nightvision",
+      "decision": {
+        "name": "nightVisionToggleBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "night vision",
+      "decision": {
+        "name": "nightVisionToggleBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "toggle nightvision",
+      "decision": {
+        "name": "nightVisionToggleBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "thermal vision",
+      "decision": {
+        "name": "nightVisionToggleBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "enhanced vision",
+      "decision": {
+        "name": "nightVisionToggleBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "infrared",
+      "decision": {
+        "name": "nightVisionToggleBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "turret",
+      "decision": {
+        "name": "toggleTurret",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "toggle turret",
+      "decision": {
+        "name": "toggleTurret",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "turret mode",
+      "decision": {
+        "name": "toggleTurret",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "gun turret",
+      "decision": {
+        "name": "toggleTurret",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "deploy turret",
+      "decision": {
+        "name": "toggleTurret",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "retract turret",
+      "decision": {
+        "name": "toggleTurret",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "target",
+      "decision": {
+        "name": "selectTargetBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "select target",
+      "decision": {
+        "name": "selectTargetBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "lock target",
+      "decision": {
+        "name": "selectTargetBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "acquire target",
+      "decision": {
+        "name": "selectTargetBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "scan",
+      "decision": {
+        "name": "selectTargetBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "focus",
+      "decision": {
+        "name": "selectTargetBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "balance power",
+      "decision": {
+        "name": "managePowerDistributionBuggy",
+        "arguments": {
+          "power_category": [
+            "Engines",
+            "Weapons",
+            "Systems"
+          ],
+          "balance_power": true
+        }
+      }
+    },
+    {
+      "utterance": "reset power",
+      "decision": {
+        "name": "managePowerDistributionBuggy",
+        "arguments": {
+          "power_category": [
+            "Engines",
+            "Weapons",
+            "Systems"
+          ],
+          "balance_power": true
+        }
+      }
+    },
+    {
+      "utterance": "four pips to engines",
+      "decision": {
+        "name": "managePowerDistributionBuggy",
+        "arguments": {
+          "power_category": [
+            "Engines"
+          ],
+          "pips": [
+            4
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "four pips to weapons",
+      "decision": {
+        "name": "managePowerDistributionBuggy",
+        "arguments": {
+          "power_category": [
+            "Weapons"
+          ],
+          "pips": [
+            4
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "four pips to systems",
+      "decision": {
+        "name": "managePowerDistributionBuggy",
+        "arguments": {
+          "power_category": [
+            "Systems"
+          ],
+          "pips": [
+            4
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "max engines",
+      "decision": {
+        "name": "managePowerDistributionBuggy",
+        "arguments": {
+          "power_category": [
+            "Engines"
+          ],
+          "pips": [
+            4
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "max weapons",
+      "decision": {
+        "name": "managePowerDistributionBuggy",
+        "arguments": {
+          "power_category": [
+            "Weapons"
+          ],
+          "pips": [
+            4
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "max systems",
+      "decision": {
+        "name": "managePowerDistributionBuggy",
+        "arguments": {
+          "power_category": [
+            "Systems"
+          ],
+          "pips": [
+            4
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "pips to engines",
+      "decision": {
+        "name": "managePowerDistributionBuggy",
+        "arguments": {
+          "power_category": [
+            "Engines"
+          ],
+          "pips": [
+            2
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "pips to weapons",
+      "decision": {
+        "name": "managePowerDistributionBuggy",
+        "arguments": {
+          "power_category": [
+            "Weapons"
+          ],
+          "pips": [
+            2
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "pips to systems",
+      "decision": {
+        "name": "managePowerDistributionBuggy",
+        "arguments": {
+          "power_category": [
+            "Systems"
+          ],
+          "pips": [
+            2
+          ]
+        }
+      }
+    },
+    {
+      "utterance": "cargo scoop",
+      "decision": {
+        "name": "toggleCargoScoopBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "scoop",
+      "decision": {
+        "name": "toggleCargoScoopBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "deploy scoop",
+      "decision": {
+        "name": "toggleCargoScoopBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "retract scoop",
+      "decision": {
+        "name": "toggleCargoScoopBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "toggle scoop",
+      "decision": {
+        "name": "toggleCargoScoopBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "collect materials",
+      "decision": {
+        "name": "toggleCargoScoopBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "eject cargo",
+      "decision": {
+        "name": "ejectAllCargoBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "dump cargo",
+      "decision": {
+        "name": "ejectAllCargoBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "jettison cargo",
+      "decision": {
+        "name": "ejectAllCargoBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "drop cargo",
+      "decision": {
+        "name": "ejectAllCargoBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "purge cargo",
+      "decision": {
+        "name": "ejectAllCargoBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "drop materials",
+      "decision": {
+        "name": "ejectAllCargoBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "recall ship",
+      "decision": {
+        "name": "recallDismissShipBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "dismiss ship",
+      "decision": {
+        "name": "recallDismissShipBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "call ship",
+      "decision": {
+        "name": "recallDismissShipBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "send ship away",
+      "decision": {
+        "name": "recallDismissShipBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "summon ship",
+      "decision": {
+        "name": "recallDismissShipBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "ship pickup",
+      "decision": {
+        "name": "recallDismissShipBuggy",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "clear nav route",
+      "decision": {
+        "name": "plotToTargetBuggy",
+        "arguments": {
+          "clear_nav_route": true
+        }
+      }
+    },
+    {
+      "utterance": "clear navigation route",
+      "decision": {
+        "name": "plotToTargetBuggy",
+        "arguments": {
+          "clear_nav_route": true
+        }
+      }
+    },
+    {
+      "utterance": "galaxy map",
+      "decision": {
+        "name": "galaxyMapOpenOrCloseBuggy",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "open galaxy map",
+      "decision": {
+        "name": "galaxyMapOpenOrCloseBuggy",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "close galaxy map",
+      "decision": {
+        "name": "galaxyMapOpenOrCloseBuggy",
+        "arguments": {
+          "desired_state": "close"
+        }
+      }
+    },
+    {
+      "utterance": "galmap",
+      "decision": {
+        "name": "galaxyMapOpenOrCloseBuggy",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "star map",
+      "decision": {
+        "name": "galaxyMapOpenOrCloseBuggy",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "nav map",
+      "decision": {
+        "name": "galaxyMapOpenOrCloseBuggy",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "system map",
+      "decision": {
+        "name": "systemMapOpenOrCloseBuggy",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "open system map",
+      "decision": {
+        "name": "systemMapOpenOrCloseBuggy",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "close system map",
+      "decision": {
+        "name": "systemMapOpenOrCloseBuggy",
+        "arguments": {
+          "desired_state": "close"
+        }
+      }
+    },
+    {
+      "utterance": "orrery",
+      "decision": {
+        "name": "systemMapOpenOrCloseBuggy",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "local map",
+      "decision": {
+        "name": "systemMapOpenOrCloseBuggy",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "sysmap",
+      "decision": {
+        "name": "systemMapOpenOrCloseBuggy",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "show system map",
+      "decision": {
+        "name": "systemMapOpenOrCloseBuggy",
+        "arguments": {
+          "desired_state": "open"
+        }
+      }
+    },
+    {
+      "utterance": "embark",
+      "decision": {
+        "name": "embark",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "enter vehicle",
+      "decision": {
+        "name": "embark",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "interact",
+      "decision": {
+        "name": "primaryInteractHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "primary interact",
+      "decision": {
+        "name": "primaryInteractHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "use",
+      "decision": {
+        "name": "primaryInteractHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "activate",
+      "decision": {
+        "name": "primaryInteractHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "press",
+      "decision": {
+        "name": "primaryInteractHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "engage",
+      "decision": {
+        "name": "primaryInteractHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "secondary interact",
+      "decision": {
+        "name": "secondaryInteractHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "alternate use",
+      "decision": {
+        "name": "secondaryInteractHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "secondary action",
+      "decision": {
+        "name": "secondaryInteractHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "hold interact",
+      "decision": {
+        "name": "secondaryInteractHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "long press",
+      "decision": {
+        "name": "secondaryInteractHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "alternative",
+      "decision": {
+        "name": "secondaryInteractHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "primary weapon",
+      "decision": {
+        "name": "equipGearHumanoid",
+        "arguments": {
+          "equipment": "HumanoidSelectPrimaryWeaponButton"
+        }
+      }
+    },
+    {
+      "utterance": "secondary weapon",
+      "decision": {
+        "name": "equipGearHumanoid",
+        "arguments": {
+          "equipment": "HumanoidSelectSecondaryWeaponButton"
+        }
+      }
+    },
+    {
+      "utterance": "utility weapon",
+      "decision": {
+        "name": "equipGearHumanoid",
+        "arguments": {
+          "equipment": "HumanoidSelectUtilityWeaponButton"
+        }
+      }
+    },
+    {
+      "utterance": "recharge tool",
+      "decision": {
+        "name": "equipGearHumanoid",
+        "arguments": {
+          "equipment": "HumanoidSwitchToRechargeTool"
+        }
+      }
+    },
+    {
+      "utterance": "comp analyser",
+      "decision": {
+        "name": "equipGearHumanoid",
+        "arguments": {
+          "equipment": "HumanoidSwitchToCompAnalyser"
+        }
+      }
+    },
+    {
+      "utterance": "composition scanner",
+      "decision": {
+        "name": "equipGearHumanoid",
+        "arguments": {
+          "equipment": "HumanoidSwitchToCompAnalyser"
+        }
+      }
+    },
+    {
+      "utterance": "suit tool",
+      "decision": {
+        "name": "equipGearHumanoid",
+        "arguments": {
+          "equipment": "HumanoidSwitchToSuitTool"
+        }
+      }
+    },
+    {
+      "utterance": "hide weapon",
+      "decision": {
+        "name": "equipGearHumanoid",
+        "arguments": {
+          "equipment": "HumanoidHideWeaponButton"
+        }
+      }
+    },
+    {
+      "utterance": "holster",
+      "decision": {
+        "name": "equipGearHumanoid",
+        "arguments": {
+          "equipment": "HumanoidHideWeaponButton"
+        }
+      }
+    },
+    {
+      "utterance": "frag grenade",
+      "decision": {
+        "name": "equipGearHumanoid",
+        "arguments": {
+          "equipment": "HumanoidSelectFragGrenade"
+        }
+      }
+    },
+    {
+      "utterance": "emp grenade",
+      "decision": {
+        "name": "equipGearHumanoid",
+        "arguments": {
+          "equipment": "HumanoidSelectEMPGrenade"
+        }
+      }
+    },
+    {
+      "utterance": "shield grenade",
+      "decision": {
+        "name": "equipGearHumanoid",
+        "arguments": {
+          "equipment": "HumanoidSelectShieldGrenade"
+        }
+      }
+    },
+    {
+      "utterance": "scanner",
+      "decision": {
+        "name": "equipGearHumanoid",
+        "arguments": {
+          "equipment": "HumanoidSwitchToCompAnalyser"
+        }
+      }
+    },
+    {
+      "utterance": "energylink",
+      "decision": {
+        "name": "equipGearHumanoid",
+        "arguments": {
+          "equipment": "HumanoidSwitchToRechargeTool"
+        }
+      }
+    },
+    {
+      "utterance": "profile analyser",
+      "decision": {
+        "name": "equipGearHumanoid",
+        "arguments": {
+          "equipment": "HumanoidSwitchToSuitTool"
+        }
+      }
+    },
+    {
+      "utterance": "flashlight",
+      "decision": {
+        "name": "toggleFlashlightHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "torch",
+      "decision": {
+        "name": "toggleFlashlightHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "lights",
+      "decision": {
+        "name": "toggleFlashlightHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "toggle lights",
+      "decision": {
+        "name": "toggleFlashlightHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "illumination",
+      "decision": {
+        "name": "toggleFlashlightHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "helmet light",
+      "decision": {
+        "name": "toggleFlashlightHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "nightvision",
+      "decision": {
+        "name": "toggleNightVisionHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "night vision",
+      "decision": {
+        "name": "toggleNightVisionHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "toggle nightvision",
+      "decision": {
+        "name": "toggleNightVisionHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "thermal vision",
+      "decision": {
+        "name": "toggleNightVisionHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "enhanced vision",
+      "decision": {
+        "name": "toggleNightVisionHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "infrared",
+      "decision": {
+        "name": "toggleNightVisionHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "suit shields",
+      "decision": {
+        "name": "toggleShieldsHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "personal shields",
+      "decision": {
+        "name": "toggleShieldsHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "toggle shields",
+      "decision": {
+        "name": "toggleShieldsHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "energy shield",
+      "decision": {
+        "name": "toggleShieldsHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "shield generator",
+      "decision": {
+        "name": "toggleShieldsHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "protective field",
+      "decision": {
+        "name": "toggleShieldsHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "clear authority",
+      "decision": {
+        "name": "clearAuthorityLevelHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "reset authority",
+      "decision": {
+        "name": "clearAuthorityLevelHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "authority reset",
+      "decision": {
+        "name": "clearAuthorityLevelHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "clear security access",
+      "decision": {
+        "name": "clearAuthorityLevelHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "clear cloned authorization",
+      "decision": {
+        "name": "clearAuthorityLevelHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "health pack",
+      "decision": {
+        "name": "healthPackHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "medkit",
+      "decision": {
+        "name": "healthPackHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "heal",
+      "decision": {
+        "name": "healthPackHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "use medkit",
+      "decision": {
+        "name": "healthPackHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "medical",
+      "decision": {
+        "name": "healthPackHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "first aid",
+      "decision": {
+        "name": "healthPackHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "battery",
+      "decision": {
+        "name": "batteryHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "energy cell",
+      "decision": {
+        "name": "batteryHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "recharge",
+      "decision": {
+        "name": "batteryHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "power up",
+      "decision": {
+        "name": "batteryHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "restore power",
+      "decision": {
+        "name": "batteryHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "charge suit",
+      "decision": {
+        "name": "batteryHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "galaxy map",
+      "decision": {
+        "name": "galaxyMapOpenOrCloseHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "open galaxy map",
+      "decision": {
+        "name": "galaxyMapOpenOrCloseHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "galmap",
+      "decision": {
+        "name": "galaxyMapOpenOrCloseHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "navigation",
+      "decision": {
+        "name": "galaxyMapOpenOrCloseHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "star map",
+      "decision": {
+        "name": "galaxyMapOpenOrCloseHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "nav map",
+      "decision": {
+        "name": "galaxyMapOpenOrCloseHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "show galaxy map",
+      "decision": {
+        "name": "galaxyMapOpenOrCloseHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "system map",
+      "decision": {
+        "name": "systemMapOpenOrCloseHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "open system map",
+      "decision": {
+        "name": "systemMapOpenOrCloseHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "close system map",
+      "decision": {
+        "name": "systemMapOpenOrCloseHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "orrery",
+      "decision": {
+        "name": "systemMapOpenOrCloseHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "local map",
+      "decision": {
+        "name": "systemMapOpenOrCloseHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "sysmap",
+      "decision": {
+        "name": "systemMapOpenOrCloseHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "show system map",
+      "decision": {
+        "name": "systemMapOpenOrCloseHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "recall ship",
+      "decision": {
+        "name": "recallDismissShipHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "dismiss ship",
+      "decision": {
+        "name": "recallDismissShipHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "call ship",
+      "decision": {
+        "name": "recallDismissShipHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "send ship away",
+      "decision": {
+        "name": "recallDismissShipHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "summon ship",
+      "decision": {
+        "name": "recallDismissShipHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "ship pickup",
+      "decision": {
+        "name": "recallDismissShipHumanoid",
+        "arguments": {}
+      }
+    },
+    {
+      "utterance": "show chat",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "chat"
+        }
+      }
+    },
+    {
+      "utterance": "show status",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "status"
+        }
+      }
+    },
+    {
+      "utterance": "show navigation",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "navigation"
+        }
+      }
+    },
+    {
+      "utterance": "show storage",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "storage"
+        }
+      }
+    },
+    {
+      "utterance": "show tasks",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "tasks"
+        }
+      }
+    },
+    {
+      "utterance": "show logbook",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "logbook"
+        }
+      }
+    },
+    {
+      "utterance": "show search",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "search"
+        }
+      }
+    },
+    {
+      "utterance": "show location",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "navigation",
+          "submenu": "location"
+        }
+      }
+    },
+    {
+      "utterance": "show list",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "navigation",
+          "submenu": "list"
+        }
+      }
+    },
+    {
+      "utterance": "show route",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "navigation",
+          "submenu": "route"
+        }
+      }
+    },
+    {
+      "utterance": "show colonisation",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "storage",
+          "submenu": "colonisation"
+        }
+      }
+    },
+    {
+      "utterance": "show cargo",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "storage",
+          "submenu": "cargo"
+        }
+      }
+    },
+    {
+      "utterance": "show carriers",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "storage",
+          "submenu": "carriers"
+        }
+      }
+    },
+    {
+      "utterance": "show materials",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "storage",
+          "submenu": "materials"
+        }
+      }
+    },
+    {
+      "utterance": "show raw material",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "storage",
+          "submenu": "raw material"
+        }
+      }
+    },
+    {
+      "utterance": "show manufactured material",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "storage",
+          "submenu": "manufactured material"
+        }
+      }
+    },
+    {
+      "utterance": "show encoded material",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "storage",
+          "submenu": "encoded material"
+        }
+      }
+    },
+    {
+      "utterance": "show locker",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "storage",
+          "submenu": "locker"
+        }
+      }
+    },
+    {
+      "utterance": "show engineers",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "storage",
+          "submenu": "engineers"
+        }
+      }
+    },
+    {
+      "utterance": "show blueprints",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "storage",
+          "submenu": "blueprints"
+        }
+      }
+    },
+    {
+      "utterance": "show modules",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "storage",
+          "submenu": "modules"
+        }
+      }
+    },
+    {
+      "utterance": "show ships",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "storage",
+          "submenu": "ships"
+        }
+      }
+    },
+    {
+      "utterance": "show missions",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "tasks",
+          "submenu": "missions"
+        }
+      }
+    },
+    {
+      "utterance": "show quests",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "tasks",
+          "submenu": "quests"
+        }
+      }
+    },
+    {
+      "utterance": "show community goals",
+      "decision": {
+        "name": "showUI",
+        "arguments": {
+          "tab": "tasks",
+          "submenu": "community-goals"
+        }
+      }
+    },
+    {
+      "utterance": "scroll to top",
+      "decision": {
+        "name": "scrollUI",
+        "arguments": {
+          "direction": "top"
+        }
+      }
+    },
+    {
+      "utterance": "scroll up",
+      "decision": {
+        "name": "scrollUI",
+        "arguments": {
+          "direction": "up"
+        }
+      }
+    },
+    {
+      "utterance": "scroll down",
+      "decision": {
+        "name": "scrollUI",
+        "arguments": {
+          "direction": "down"
+        }
+      }
+    },
+    {
+      "utterance": "scroll to bottom",
+      "decision": {
+        "name": "scrollUI",
+        "arguments": {
+          "direction": "bottom"
+        }
+      }
     }
   ]
 }

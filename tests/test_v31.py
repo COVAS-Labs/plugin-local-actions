@@ -41,7 +41,7 @@ def test_open_tools_and_individual_kill_switch(runtime, name):
     for invalid in ("", "x" * 161, "a\x7fb", "a\nb", "a\ud800b"):
         assert codec.parse(f"CALL {name} destination=" + json.dumps(invalid), offered, policy) is None
     assert codec.parse(f"CALL {name} destination=Sol", offered, policy) is None
-    disabled = codec.Policy(policy.open_string_tools - {name})
+    disabled = codec.Policy(blocked_open_tools={name})
     assert codec.parse(f"CALL {name}", offered, disabled) == name
     assert codec.parse(encoded, offered, disabled) is None
     assert "hint-only" in codec.prompt([tool], "request", [], disabled)
@@ -123,9 +123,7 @@ def test_frozen_release_assets(monkeypatch, tmp_path):
                                     "require_verbatim", "min_neighbor_sim", "max_string_len")] == [
         0.82, -0.45, 64, True, 0.82, 160,
     ]
-    assert freeze["open_string_tools"] == [
-        "plotToTarget", "plotToTargetBuggy", "web_search_agent", "remember_memories", "getVisuals",
-    ]
+    assert freeze["blocked_open_tools"] == ["textMessage", "generate_overlay_ui"]
     assert freeze["model_filename"] == "qwen35-0.8b-base-q4_k_m.gguf"
     assert freeze["router_adapter_filename"] == "router-adapter-v31-f16.gguf"
     assert freeze["router_adapter"] == "router-adapter.gguf"

@@ -174,7 +174,7 @@ class NativeBridge:
         self.position = 0
         self.decode(self.tokens(prompt), output=1)
 
-    def feedback(self, prompt, limit=64):
+    def feedback(self, prompt, limit=256):
         if not self.ctx or not self.has_adapter:
             raise RuntimeError("Character feedback requires the base Qwen model and routing adapter")
         tokens = self.tokens(prompt)
