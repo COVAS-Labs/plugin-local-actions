@@ -127,13 +127,13 @@ def test_frozen_release_assets(monkeypatch, tmp_path):
     assert freeze["model_filename"] == "qwen35-0.8b-base-q4_k_m.gguf"
     assert freeze["router_adapter_filename"] == "router-adapter-v4-f16.gguf"
     assert freeze["router_adapter"] == "router-adapter.gguf"
-    assert freeze["response_adapter_filename"] == "qwen35-toolresponse-r1-epoch-1-f16.gguf"
+    assert freeze["response_adapter_filename"] == "qwen35-toolresponse-r2-epoch-3-f16.gguf"
     assert freeze["response_adapter"] == "response-adapter.gguf"
     assert freeze["response_adapter_source"] == "lucaelin/qwen35-0.8b-action-router-gguf"
-    assert freeze["response_adapter_revision"] == "35926025fcce545e97e3dc3dd95df9273630ff57"
+    assert freeze["response_adapter_revision"] == "e1aecf724e1d57c7decf9fd36f49a7e020599d78"
     assert freeze["model_sha256"] == "9d9375eab4aa9d89aedfaf2a26304e86712425948b8448af45314764686052ce"
     assert freeze["router_adapter_sha256"] == "bc0119d109e05735e7a55b3098edf2121ff97a2cf2cbaf5eba868d55a2c41fa1"
-    assert freeze["response_adapter_sha256"] == "81497b46624d612c5239b39e751d01d83bd3ca12bf347e798f3d1d8465a3b626"
+    assert freeze["response_adapter_sha256"] == "5f17a86b603f1f531a0faca8c9ffdc429eb28b9a1a95e650d00bceadcea0fe25"
     assert freeze["embedder_sha256"] == "25155b89638e501ac33495fa278d551d7545e1e2f62722a499bba1f064c080f2"
     monkeypatch.syspath_prepend(str(ROOT / "scripts"))
     verify = import_module("stage_local_assets").verify

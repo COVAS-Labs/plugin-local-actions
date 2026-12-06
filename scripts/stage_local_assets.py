@@ -10,7 +10,7 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1]
 CACHE = PLUGIN.parent / "experiments/.local"
-RESPONSE_CACHE = PLUGIN.parent / ".local/artifacts/qwen35-toolresponse/r1-epoch-1/response-lora.gguf"
+RESPONSE_CACHE = PLUGIN.parent / ".local/artifacts/qwen35-toolresponse/r2-r16-lr6e5/epoch-3.gguf"
 
 
 def verify(path, expected):
