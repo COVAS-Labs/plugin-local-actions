@@ -75,7 +75,8 @@ else:
     finally:
         sys.path.pop(0)
 
-FALLBACK_RESPONSE = "im sorry dave i'm afraid i can't do that"
+FALLBACK_RESPONSE = "I'm afraid I don't know how to do that."
+NON_CALL_RESPONSE = "I'm afraid I don't know how to answer that."
 TOOL_RESULT_RESPONSE = ""
 NO_TOOLS_RESPONSE = "..."
 ADAPTER_FILES = (ROUTER_ADAPTER_FILE, RESPONSE_ADAPTER_FILE)
@@ -266,6 +267,7 @@ class ActionRouterLLMModel(LLMModel):
         self.plugin_dir = Path(plugin_dir)
         self.settings = dict(settings)
         self.fallback_response = _text_setting(settings, "fallback_response", FALLBACK_RESPONSE)
+        self.non_call_response = _text_setting(settings, "non_call_response", NON_CALL_RESPONSE)
         self.tool_result_response = _text_setting(settings, "tool_result_response", TOOL_RESULT_RESPONSE)
         self.no_tools_response = _text_setting(settings, "no_tools_response", NO_TOOLS_RESPONSE)
         self._router: ActionRouter | None = None
@@ -349,13 +351,13 @@ class ActionRouterLLMModel(LLMModel):
         if not tools:
             return self.no_tools_response, None, self._usage(started_at, self.no_tools_response)
         if tool_choice == "none":
-            return self.fallback_response, None, self._usage(started_at, self.fallback_response)
+            return self.non_call_response, None, self._usage(started_at, self.non_call_response)
         if is_tool_followup(messages):
             return self.tool_result_response, None, self._usage(started_at, self.tool_result_response)
 
         utterance = extract_latest_user_utterance(messages)
         if not utterance:
-            return self.fallback_response, None, self._usage(started_at, self.fallback_response)
+            return self.non_call_response, None, self._usage(started_at, self.non_call_response)
 
         try:
             with self._lock:
@@ -370,12 +372,17 @@ class ActionRouterLLMModel(LLMModel):
         except Exception as exc:
             raise LLMError(f"Action Router inference failed: {exc}", exc) from exc
 
-        if result.kind == "hint":
-            log("debug", f"Action Router withheld hint {result.decision} (stage={result.stage})")
+        if getattr(result, "confident_non_call", False):
+            log("debug", f"Action Router classified non-call (stage={result.stage}, confidence={getattr(result, 'confidence', 0.0):.3f})")
+            response = self.non_call_response
+        elif result.kind == "hint":
+            log("debug", f"Action Router withheld hint {result.decision} for LLM fallback (stage={result.stage})")
+            response = self.fallback_response
         else:
-            log("debug", f"Action Router returned fallback (stage={result.stage})")
-        usage = self._usage(started_at, self.fallback_response, result.prompt_tokens, result.output_tokens)
-        return self.fallback_response, None, usage
+            log("debug", f"Action Router returned call fallback (stage={result.stage}, confidence={getattr(result, 'confidence', 0.0):.3f})")
+            response = self.fallback_response
+        usage = self._usage(started_at, response, result.prompt_tokens, result.output_tokens)
+        return response, None, usage
 
     def _generate_feedback(self, messages: list[dict] | None) -> str:
         if messages is not None:
@@ -452,7 +459,8 @@ class ActionRouterPlugin(PluginBase):
                     default_value=default, max_length=None, min_length=None, hidden=False,
                 )
                 for key, label, default in (
-                    ("fallback_response", "Fallback response", FALLBACK_RESPONSE),
+                    ("fallback_response", "Call fallback response", FALLBACK_RESPONSE),
+                    ("non_call_response", "Non-call response", NON_CALL_RESPONSE),
                     ("tool_result_response", "Tool completion response (empty = generate in-character feedback)", TOOL_RESULT_RESPONSE),
                     ("no_tools_response", "No-tools response", NO_TOOLS_RESPONSE),
                 )

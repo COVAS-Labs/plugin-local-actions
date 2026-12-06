@@ -20,7 +20,8 @@ empty response.
 
 | Setting | Default | When used |
 | --- | --- | --- |
-| Fallback response (`fallback_response`) | `im sorry dave i'm afraid i can't do that` | Tool use is disabled, there is no fresh utterance or pending tool result, or the router abstains or withholds a name-only hint. |
+| Call fallback response (`fallback_response`) | `I'm afraid I don't know how to do that.` | The router detected a tool call or possible call that requires LLM fallback (e.g., name-only hint, low confidence, or blocked/open arguments). |
+| Non-call response (`non_call_response`) | `I'm afraid I don't know how to answer that.` | The router is confident the request is not a tool call, tool use is disabled (`tool_choice="none"`), or there is no fresh user utterance. |
 | Tool completion response (`tool_result_response`) | Empty (generate) | After a tool result. Empty generates an in-character reply for a matched call and result, even if the follow-up offers no tools. |
 | No-tools response (`no_tools_response`) | `...` | The request has no tools, including memory summarization requests without tools. |
 

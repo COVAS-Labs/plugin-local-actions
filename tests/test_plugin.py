@@ -16,7 +16,8 @@ import pytest
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1]
 ENTRYPOINT = PLUGIN_DIR / "cn-plugin-action-router.py"
-REFUSAL = "im sorry dave i'm afraid i can't do that"
+REFUSAL = "I'm afraid I don't know how to do that."
+NON_CALL_REFUSAL = "I'm afraid I don't know how to answer that."
 USER = {"role": "user", "content": "Close the map"}
 TOOL_RESULT = {"role": "tool", "content": "Done"}
 GAME_EVENT = {"role": "user", "content": "[Game Event, now] Event text"}
@@ -136,14 +137,16 @@ def test_device_and_model_settings(entrypoint, monkeypatch, tmp_path):
         "lookup_file": "lookup.json",
         "verbose": False,
         "fallback_response": REFUSAL,
+        "non_call_response": NON_CALL_REFUSAL,
         "tool_result_response": "",
         "no_tools_response": "...",
     }
     assert {
         key: (settings[key]["label"], settings[key]["type"])
-        for key in ("fallback_response", "tool_result_response", "no_tools_response")
+        for key in ("fallback_response", "non_call_response", "tool_result_response", "no_tools_response")
     } == {
-        "fallback_response": ("Fallback response", "text"),
+        "fallback_response": ("Call fallback response", "text"),
+        "non_call_response": ("Non-call response", "text"),
         "tool_result_response": ("Tool completion response (empty = generate in-character feedback)", "text"),
         "no_tools_response": ("No-tools response", "text"),
     }
@@ -236,16 +239,16 @@ def test_generated_router_outcomes(model_and_router, kind, decision):
     ([USER], None, None, "..."),
     ([USER], [], None, "..."),
     ([USER], None, "none", "..."),
-    ([USER], TOOLS, "none", REFUSAL),
-    ([USER, TOOL_RESULT], TOOLS, "none", REFUSAL),
+    ([USER], TOOLS, "none", NON_CALL_REFUSAL),
+    ([USER, TOOL_RESULT], TOOLS, "none", NON_CALL_REFUSAL),
     ([USER, TOOL_RESULT], [], None, "..."),
     ([USER, TOOL_RESULT], TOOLS, None, "I couldn’t summarize the tool result."),
     ([USER, TOOL_RESULT, GAME_EVENT], TOOLS, None, "I couldn’t summarize the tool result."),
     ([USER, TOOL_RESULT, {"role": "system"}, {"role": "user", "content": "  "},
       {"role": "user", "content": "# Ship status\nDocked: false"}], TOOLS, None, "I couldn’t summarize the tool result."),
-    ([USER, TOOL_RESULT, {"role": "assistant", "content": "Done"}], TOOLS, None, REFUSAL),
-    ([USER, {"role": "assistant", "content": "Done"}], TOOLS, None, REFUSAL),
-    ([{"role": "user", "content": "[Quest dialog] Close the map"}], TOOLS, None, REFUSAL),
+    ([USER, TOOL_RESULT, {"role": "assistant", "content": "Done"}], TOOLS, None, NON_CALL_REFUSAL),
+    ([USER, {"role": "assistant", "content": "Done"}], TOOLS, None, NON_CALL_REFUSAL),
+    ([{"role": "user", "content": "[Quest dialog] Close the map"}], TOOLS, None, NON_CALL_REFUSAL),
 ])
 def test_fallback_without_loading_router(model_and_router, messages, tools, choice, expected):
     model, router, factory = model_and_router
@@ -258,34 +261,40 @@ def test_fallback_without_loading_router(model_and_router, messages, tools, choi
 
 
 @pytest.mark.parametrize(("settings", "expected"), [
-    ({"tool_result_response": "done"}, (REFUSAL, "done", "...")),
-    ({"fallback_response": "Try again", "tool_result_response": "Complete",
-      "no_tools_response": "Standing by"}, ("Try again", "Complete", "Standing by")),
-    ({"fallback_response": "", "tool_result_response": 42, "no_tools_response": None},
-     ("", "42", "...")),
-    ({"fallback_response": "", "tool_result_response": "", "no_tools_response": ""},
-     ("", "I couldn’t summarize the tool result.", "")),
+    ({"tool_result_response": "done"}, (REFUSAL, NON_CALL_REFUSAL, "done", "...")),
+    ({"fallback_response": "Try again", "non_call_response": "Ask the LLM",
+      "tool_result_response": "Complete", "no_tools_response": "Standing by"},
+     ("Try again", "Ask the LLM", "Complete", "Standing by")),
+    ({"fallback_response": "", "non_call_response": "", "tool_result_response": 42, "no_tools_response": None},
+     ("", "", "42", "...")),
+    ({"fallback_response": "", "non_call_response": "", "tool_result_response": "", "no_tools_response": ""},
+     ("", "", "I couldn’t summarize the tool result.", "")),
 ])
 def test_custom_responses(entrypoint, monkeypatch, tmp_path, settings, expected):
     router = Mock()
     factory = Mock(return_value=router)
     monkeypatch.setattr(entrypoint, "ActionRouter", factory)
     model = entrypoint.ActionRouterLLMModel(tmp_path, settings)
-    fallback, tool_result, no_tools = expected
+    fallback, non_call, tool_result, no_tools = expected
 
     assert model.generate([USER], [])[:2] == (no_tools, None)
     assert model.generate([USER, TOOL_RESULT, GAME_EVENT], TOOLS)[:2] == (tool_result, None)
-    assert model.generate([USER], TOOLS, "none")[:2] == (fallback, None)
-    assert model.generate([GAME_EVENT], TOOLS)[:2] == (fallback, None)
+    assert model.generate([USER], TOOLS, "none")[:2] == (non_call, None)
+    assert model.generate([GAME_EVENT], TOOLS)[:2] == (non_call, None)
     factory.assert_not_called()
 
-    for kind, decision in (("fallback", None), ("hint", "setMap")):
+    for kind, decision, confident_non_call, want in (
+        ("fallback", None, False, fallback),
+        ("hint", "setMap", False, fallback),
+        ("fallback", None, True, non_call),
+    ):
         router.predict.return_value = SimpleNamespace(
-            kind=kind, decision=decision, stage="test", prompt_tokens=42, output_tokens=7,
+            kind=kind, decision=decision, stage="test", confidence=0.95 if confident_non_call else 0.5,
+            confident_non_call=confident_non_call, prompt_tokens=42, output_tokens=7,
         )
         text, calls, usage = model.generate([USER], TOOLS)
-        assert (text, calls) == (fallback, None)
-        assert usage.output_chars == len(fallback)
+        assert (text, calls) == (want, None)
+        assert usage.output_chars == len(want)
     factory.assert_called_once()
 
 
@@ -385,7 +394,7 @@ def test_blank_response_generates_minimal_feedback(entrypoint, monkeypatch, tmp_
 
 
 @pytest.mark.parametrize(("tail", "tools", "expected"), [
-    ([{"role": "assistant", "content": "Already replied."}], TOOLS, REFUSAL),
+    ([{"role": "assistant", "content": "Already replied."}], TOOLS, NON_CALL_REFUSAL),
     ([USER], [], "..."),
     ([{"role": "assistant", "tool_calls": [{**MAP_CALL, "id": "other"}]}, MAP_RESULT],
      TOOLS, "I couldn’t summarize the tool result."),

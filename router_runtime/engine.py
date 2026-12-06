@@ -2,7 +2,7 @@
 import hashlib
 import json
 from dataclasses import dataclass
-from math import isfinite
+from math import exp, isfinite
 from pathlib import Path
 from threading import Lock
 from time import perf_counter
@@ -33,6 +33,7 @@ class RouteResult:
     latency_ms: float
     shortlist_names: list[str]
     completion: str
+    confident_non_call: bool = False
 
 
 def _resolve_min_confidence(freeze_path, min_confidence) -> float:
@@ -140,8 +141,8 @@ class ActionRouter:
     def predict(self, tools: list[dict[str, Any]], utterance: str) -> RouteResult:
         started = perf_counter()
         if not tools or not utterance.strip():
-            return RouteResult(None, "fallback", 0.0, 0, 0, 0, "empty_input",
-                               (perf_counter() - started) * 1000, [], "")
+            return RouteResult(None, "fallback", 1.0, 0, 0, 0, "empty_input",
+                               (perf_counter() - started) * 1000, [], "", confident_non_call=True)
         with self._lock:
             return self._predict(tools, utterance, started)
 
@@ -160,8 +161,14 @@ class ActionRouter:
 
         def finish(stage, decision=None, confidence=0.0, completion="", output_tokens=0):
             kind = "fallback" if decision is None else "hint" if isinstance(decision, str) else "call"
+            non_call = (
+                kind == "fallback"
+                and stage in {"token0_fallback", "fallback"}
+                and confidence >= self.min_confidence
+            )
             return RouteResult(decision, kind, confidence, k, prompt_tokens, output_tokens, stage,
-                               (perf_counter() - started) * 1000, names, completion)
+                               (perf_counter() - started) * 1000, names, completion,
+                               confident_non_call=non_call)
 
         grammar = self.native.compile(tools, self.policy)
         gate = GateV3(offered, self.policy, min_confidence=self.min_confidence,
@@ -170,7 +177,10 @@ class ActionRouter:
         result = self.native.generate(grammar, limit=192,
                                       abort=gate.abort_checker, need_masked=False)
         completion, output_tokens = result.completion, len(result.ids)
-        confidence = gate.confidence if result.ids and result.aborted != "token0_fallback" else 0.0
+        if result.aborted == "token0_fallback":
+            confidence = exp(min(0.0, result.samples[0].raw_logprob)) if result.samples else 0.0
+        else:
+            confidence = gate.confidence if result.ids else 0.0
 
         if result.aborted:
             return finish(result.aborted, confidence=confidence, completion=completion, output_tokens=output_tokens)
