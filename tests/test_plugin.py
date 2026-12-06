@@ -1,5 +1,6 @@
 """Plugin and runtime tests, including a smoke test with staged native assets."""
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -135,7 +136,7 @@ def test_device_and_model_settings(entrypoint, monkeypatch, tmp_path):
         "lookup_file": "lookup.json",
         "verbose": False,
         "fallback_response": REFUSAL,
-        "tool_result_response": "done",
+        "tool_result_response": "",
         "no_tools_response": "...",
     }
     assert {
@@ -238,10 +239,10 @@ def test_generated_router_outcomes(model_and_router, kind, decision):
     ([USER], TOOLS, "none", REFUSAL),
     ([USER, TOOL_RESULT], TOOLS, "none", REFUSAL),
     ([USER, TOOL_RESULT], [], None, "..."),
-    ([USER, TOOL_RESULT], TOOLS, None, "done"),
-    ([USER, TOOL_RESULT, GAME_EVENT], TOOLS, None, "done"),
+    ([USER, TOOL_RESULT], TOOLS, None, "I couldn’t summarize the tool result."),
+    ([USER, TOOL_RESULT, GAME_EVENT], TOOLS, None, "I couldn’t summarize the tool result."),
     ([USER, TOOL_RESULT, {"role": "system"}, {"role": "user", "content": "  "},
-      {"role": "user", "content": "# Ship status\nDocked: false"}], TOOLS, None, "done"),
+      {"role": "user", "content": "# Ship status\nDocked: false"}], TOOLS, None, "I couldn’t summarize the tool result."),
     ([USER, TOOL_RESULT, {"role": "assistant", "content": "Done"}], TOOLS, None, REFUSAL),
     ([USER, {"role": "assistant", "content": "Done"}], TOOLS, None, REFUSAL),
     ([{"role": "user", "content": "[Quest dialog] Close the map"}], TOOLS, None, REFUSAL),
@@ -257,6 +258,7 @@ def test_fallback_without_loading_router(model_and_router, messages, tools, choi
 
 
 @pytest.mark.parametrize(("settings", "expected"), [
+    ({"tool_result_response": "done"}, (REFUSAL, "done", "...")),
     ({"fallback_response": "Try again", "tool_result_response": "Complete",
       "no_tools_response": "Standing by"}, ("Try again", "Complete", "Standing by")),
     ({"fallback_response": "", "tool_result_response": 42, "no_tools_response": None},
@@ -341,7 +343,7 @@ def test_blank_response_summarizes_ui_action(entrypoint, monkeypatch, tmp_path, 
     router = Mock()
     router.feedback.return_value = "Navigation display secured, Commander."
     monkeypatch.setattr(entrypoint, "ActionRouter", Mock(return_value=router))
-    model = entrypoint.ActionRouterLLMModel(tmp_path, {"tool_result_response": ""})
+    model = entrypoint.ActionRouterLLMModel(tmp_path, {})
     assistant = {"role": "assistant", "tool_calls": [{**MAP_CALL, "id": "ui_map"}]}
     result = {**MAP_RESULT, "tool_call_id": "ui_map"}
 
@@ -425,9 +427,45 @@ def test_runtime_adapter_only_loaded_with_paired_base(tmp_path, model_file, free
     model_path = tmp_path / model_file
     if uses_adapter is None:
         with pytest.raises(FileNotFoundError, match="routing adapter"):
-            _packaged_adapter(model_path, freeze_path)
+            _packaged_adapter(model_path, freeze_path, freeze)
     else:
-        assert _packaged_adapter(model_path, freeze_path) == (adapter if uses_adapter else None)
+        assert _packaged_adapter(model_path, freeze_path, freeze) == (adapter if uses_adapter else None)
+
+
+def test_packaged_response_adapter_is_paired_and_verified(tmp_path):
+    from router_runtime.engine import _packaged_adapter
+
+    adapter = tmp_path / "response-adapter.gguf"
+    expected_bytes = b"response adapter"
+    freeze_path = tmp_path / "freeze.json"
+    freeze = {
+        "response_adapter": adapter.name,
+        "response_adapter_sha256": hashlib.sha256(expected_bytes).hexdigest(),
+    }
+    base = tmp_path / "model-q4_k_m.gguf"
+    assert _packaged_adapter(tmp_path / "alternate.gguf", freeze_path, freeze, response=True) is None
+    with pytest.raises(FileNotFoundError, match="Missing packaged response adapter"):
+        _packaged_adapter(base, freeze_path, freeze, response=True)
+    adapter.write_bytes(b"corrupt adapter")
+    with pytest.raises(ValueError, match="expected SHA-256"):
+        _packaged_adapter(base, freeze_path, freeze, response=True)
+    adapter.write_bytes(expected_bytes)
+    assert _packaged_adapter(base, freeze_path, freeze, response=True) == adapter
+
+
+@pytest.mark.parametrize("configured_file", ["router-adapter.gguf", "response-adapter.gguf"])
+def test_adapter_files_cannot_be_selected_as_the_base_model(entrypoint, monkeypatch, tmp_path, configured_file):
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    base_name = "model-q4_k_m.gguf"
+    for name in (base_name, "router-adapter.gguf", "response-adapter.gguf"):
+        (model_dir / name).touch()
+    assert entrypoint._discover_model_files(model_dir) == [base_name]
+    model = entrypoint.ActionRouterLLMModel(tmp_path, {"model_file": configured_file})
+    load = Mock()
+    monkeypatch.setattr(entrypoint, "ActionRouter", load)
+    model._load_router()
+    assert load.call_args.kwargs["model_path"] == model_dir / base_name
 
 
 @pytest.mark.parametrize(("device", "expected_devices", "absolute"), [
@@ -849,7 +887,8 @@ try:
     assert result.decision == {
         "name": "galaxyMapOpenOrClose", "arguments": {"desired_state": "open"},
     }, result
-    if json.loads(Path("model/freeze.json").read_text()).get("router_adapter"):
+    freeze = json.loads(Path("model/freeze.json").read_text())
+    if freeze.get("router_adapter"):
         assert router.native.has_adapter
         from router_runtime.codec import DEFAULT, Policy
 
@@ -867,6 +906,8 @@ try:
         grammar = router.native.compile(plot, Policy(frozenset()))
         assert router.native.allows(grammar, "CALL plotToTarget")
         assert not router.native.allows(grammar, 'CALL plotToTarget system="Sol"')
+    if freeze.get("response_adapter"):
+        assert router.native.has_response_adapter
         call = calls[0].model_dump()
         messages = [
             {"role": "system", "content": "You are a reserved starship computer."},

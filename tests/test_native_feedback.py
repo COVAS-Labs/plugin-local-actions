@@ -15,7 +15,7 @@ def bridge(monkeypatch):
     bridge = NativeBridge.__new__(NativeBridge)
     bridge.ctx = object()
     bridge.has_adapter = True
-    bridge.has_feedback_sampler = True
+    bridge.has_response_adapter = True
     bridge.n_ctx = 512
     bridge.position = 0
     bridge.tokens = Mock(return_value=np.array([1, 2, 3], dtype=np.int32))
@@ -23,6 +23,7 @@ def bridge(monkeypatch):
     bridge.lib = Mock()
     bridge.lib.router_decode.return_value = 0
     bridge.lib.router_use_adapter.return_value = True
+    bridge.lib.router_use_response_adapter.return_value = True
     bridge.lib.router_feedback_sampler_open.return_value = object()
     bridge.lib.router_eog.side_effect = lambda ctx, token: token == 0
     return bridge
@@ -37,8 +38,21 @@ def test_feedback_finishes_within_expanded_default_budget(bridge):
     bridge.lib.router_feedback_sampler_open.assert_called_once_with(40, 0.7)
     assert bridge.lib.router_feedback_sample.call_args_list == [call(bridge.ctx, sampler)] * 256
     bridge.lib.router_feedback_sampler_close.assert_called_once_with(sampler)
-    assert bridge.lib.router_use_adapter.call_args_list == [
-        call(bridge.ctx, False), call(bridge.ctx, True),
+    bridge.lib.router_use_response_adapter.assert_called_once_with(bridge.ctx)
+    bridge.lib.router_use_adapter.assert_called_once_with(bridge.ctx, True)
+
+
+def test_response_adapter_is_active_for_prefill_and_each_decode(bridge):
+    bridge.lib.router_feedback_sample.side_effect = [4, 0]
+
+    assert bridge.feedback("Tool result") == "x"
+
+    adapter_and_decode_calls = {
+        "router_use_response_adapter", "router_use_adapter", "router_decode", "router_feedback_sample",
+    }
+    assert [entry[0] for entry in bridge.lib.mock_calls if entry[0] in adapter_and_decode_calls] == [
+        "router_use_response_adapter", "router_decode", "router_feedback_sample",
+        "router_decode", "router_feedback_sample", "router_use_adapter",
     ]
 
 
@@ -55,9 +69,8 @@ def test_feedback_stops_at_remaining_context(bridge):
         bridge.lib.router_feedback_sampler_open.return_value
     )
     assert bridge.position == 0
-    assert bridge.lib.router_use_adapter.call_args_list == [
-        call(bridge.ctx, False), call(bridge.ctx, True),
-    ]
+    bridge.lib.router_use_response_adapter.assert_called_once_with(bridge.ctx)
+    bridge.lib.router_use_adapter.assert_called_once_with(bridge.ctx, True)
 
 
 def test_feedback_opens_a_new_sampler_for_each_reply(bridge):
@@ -85,32 +98,71 @@ def test_feedback_releases_sampler_and_restores_adapter_after_decode_failure(bri
         bridge.lib.router_feedback_sampler_open.return_value
     )
     assert bridge.position == 0
-    assert bridge.lib.router_use_adapter.call_args_list == [
-        call(bridge.ctx, False), call(bridge.ctx, True),
-    ]
+    bridge.lib.router_use_response_adapter.assert_called_once_with(bridge.ctx)
+    bridge.lib.router_use_adapter.assert_called_once_with(bridge.ctx, True)
+
+
+def test_feedback_restores_routing_after_activation_failure(bridge):
+    bridge.lib.router_use_response_adapter.return_value = False
+
+    with pytest.raises(RuntimeError, match="Could not activate the response adapter"):
+        bridge.feedback("Tool result")
+
+    bridge.lib.router_decode.assert_not_called()
+    bridge.lib.router_use_adapter.assert_called_once_with(bridge.ctx, True)
+    assert bridge.position == 0
+
+
+def test_both_adapters_load_on_the_same_native_context(bridge, monkeypatch):
+    from router_runtime import native
+
+    lib = bridge.lib
+    lib.dll_directory = None
+    lib.router_open.return_value = bridge.ctx
+    lib.router_load_adapter.return_value = True
+    lib.router_load_response_adapter.return_value = True
+    monkeypatch.setattr(native, "_library", lambda _: lib)
+
+    with native.NativeBridge("model.gguf", ".", adapter_path="router.gguf",
+                             response_adapter_path="response.gguf") as configured:
+        assert configured.ctx is bridge.ctx
+        assert configured.has_adapter and configured.has_response_adapter
+
+    lib.router_open.assert_called_once()
+    lib.router_load_adapter.assert_called_once_with(bridge.ctx, str(Path("router.gguf").resolve()).encode())
+    lib.router_load_response_adapter.assert_called_once_with(
+        bridge.ctx, str(Path("response.gguf").resolve()).encode(),
+    )
+    lib.router_use_response_adapter.assert_not_called()
 
 
 def test_feedback_with_old_bridge_fails_before_switching_adapters(bridge, monkeypatch):
     from router_runtime import native
 
     lib = bridge.lib
+    lib.dll_directory = None
     lib.router_open.return_value = bridge.ctx
     lib.router_load_adapter.return_value = True
-    del lib.router_feedback_sampler_open
+    del lib.router_load_response_adapter
     monkeypatch.setattr(native, "_library", lambda _: lib)
 
-    with native.NativeBridge("model.gguf", ".", adapter_path="adapter.gguf") as old_bridge:
-        assert not old_bridge.has_feedback_sampler
-        lib.router_load_adapter.assert_called_once()
-        with pytest.raises(RuntimeError, match="requires an updated native bridge"):
+    with pytest.raises(RuntimeError, match="requires an updated native bridge"):
+        native.NativeBridge("model.gguf", ".", adapter_path="router.gguf",
+                            response_adapter_path="response.gguf")
+    lib.router_close.assert_called_once_with(bridge.ctx)
+
+    with native.NativeBridge("model.gguf", ".", adapter_path="router.gguf") as old_bridge:
+        assert old_bridge.has_adapter and not old_bridge.has_response_adapter
+        with pytest.raises(RuntimeError, match="requires the response adapter"):
             old_bridge.feedback("Tool result")
 
     lib.router_use_adapter.assert_not_called()
+    lib.router_use_response_adapter.assert_not_called()
 
 
 def test_feedback_releases_sampler_even_when_adapter_restore_fails(bridge):
     bridge.lib.router_feedback_sample.return_value = 0
-    bridge.lib.router_use_adapter.side_effect = [True, False]
+    bridge.lib.router_use_adapter.return_value = False
 
     with pytest.raises(RuntimeError, match="Could not restore the routing adapter"):
         bridge.feedback("Tool result")

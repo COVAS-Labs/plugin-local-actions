@@ -22,7 +22,7 @@ cmake --install "$build_dir" --config Release
 
 files=(cn-plugin-action-router.py manifest.json __init__.py lookup.json requirements.txt
        model/freeze.json model/model-q4_k_m.gguf model/router-adapter.gguf
-       model/granite-embedding-97m-q8_0.gguf)
+       model/response-adapter.gguf model/granite-embedding-97m-q8_0.gguf)
 directories=(router_runtime native)
 for file in "${files[@]}"; do
     [[ -f "$file" ]] || { echo "Missing file: $file" >&2; exit 1; }
@@ -36,3 +36,7 @@ archive=dist/cn-plugin-action-router.zip
 rm -f -- "$archive"
 zip -r -n .gguf "$archive" "${files[@]}" "${directories[@]}" \
     -x '*/__pycache__/*' '*.pyc' '*/.pytest_cache/*' '*/.cache/*'
+if ! python3 scripts/verify_package.py "$archive"; then
+    rm -f -- "$archive"
+    exit 1
+fi

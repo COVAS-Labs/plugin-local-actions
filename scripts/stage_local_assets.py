@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -9,13 +10,18 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1]
 CACHE = PLUGIN.parent / "experiments/.local"
+RESPONSE_CACHE = PLUGIN.parent / ".local/artifacts/qwen35-toolresponse/r1-epoch-1/response-lora.gguf"
 
 
 def verify(path, expected):
     with path.open("rb") as source:
-        actual = hashlib.file_digest(source, "sha256").hexdigest()
+        verify_digest(source, expected, path)
+
+
+def verify_digest(source, expected, label):
+    actual = hashlib.file_digest(source, "sha256").hexdigest()
     if actual != expected:
-        raise ValueError(f"{path}: expected SHA-256 {expected}, got {actual}")
+        raise ValueError(f"{label}: expected SHA-256 {expected}, got {actual}")
 
 
 def stage(source, destination, symlink):
@@ -35,15 +41,22 @@ def main():
     parser.add_argument("--download-embedder", action="store_true",
                         help="Download the missing Granite GGUF from Hugging Face")
     parser.add_argument("--download-qwen", action="store_true",
-                        help="Download the missing matched Qwen base and adapter from Hugging Face")
+                        help="Download the missing matched Qwen base and adapters from Hugging Face")
+    parser.add_argument("--response-adapter", type=Path,
+                        help="Stage the response adapter from this local file")
     args = parser.parse_args()
     model = PLUGIN / "model"
     freeze = json.loads((model / "freeze.json").read_text(encoding="utf-8"))
+    response_source = args.response_adapter or model / freeze["response_adapter"]
+    if args.response_adapter is None and not response_source.is_file():
+        response_source = RESPONSE_CACHE
     sources = [
         (CACHE / "qwen35-router/pretrained-q4_k_m.gguf", "model-q4_k_m.gguf",
          "model", args.download_qwen),
         (CACHE / "qwen35-v4-universal/adapter-f16.gguf", freeze["router_adapter"],
          "router_adapter", args.download_qwen),
+        (response_source, freeze["response_adapter"],
+         "response_adapter", args.download_qwen and args.response_adapter is None),
         (CACHE / "models/granite-97m-multilingual-r2-gguf" / freeze["embedder_filename"],
          freeze["embedder"], "embedder", args.download_embedder),
     ]
@@ -55,13 +68,15 @@ def main():
                     from huggingface_hub import hf_hub_download
                 except ImportError:
                     parser.error("Downloading requires huggingface_hub")
-                repo = freeze["embedder_source"] if key == "embedder" else freeze["model_source"]
-                source = Path(hf_hub_download(repo, freeze[f"{key}_filename"]))
+                repo = freeze.get(f"{key}_source", freeze["model_source"])
+                revision = freeze.get(f"{key}_revision")
+                source = Path(hf_hub_download(repo, freeze[f"{key}_filename"], revision=revision))
             staged.append((source, model / destination, freeze[f"{key}_sha256"]))
         for source, _, expected in staged:
             verify(source, expected)
         for source, destination, _ in staged:
-            stage(source, destination, args.symlink)
+            if Path(os.path.abspath(source)) != destination:
+                stage(source, destination, args.symlink)
             print(f"{destination.relative_to(PLUGIN)} (SHA-256 verified)")
         legacy = model / "potion-multi-128m"
         if legacy.is_symlink():

@@ -11,8 +11,9 @@ The provider's **Responses** settings let you customize these sentences. Leaving
 **Tool completion response** empty lets Qwen generate a spoken reply using the active
 character prompt, the executed call and its result, and the latest request when present.
 This also covers actions triggered directly from the UI. Qwen uses the
-same loaded weights for both passes and disables the routing adapter while writing
-the reply. Generated replies use top-k sampling with `k = 40` and temperature
+same loaded base for both passes and switches to the R1 epoch 1 response adapter while writing
+the reply. Generated feedback is enabled by default on new configurations. If an upgrade
+retains a saved reply such as `done`, clear **Tool completion response** to try generation. Generated replies use top-k sampling with `k = 40` and temperature
 `0.7`, with a 256-token budget capped by the remaining context.
 Enter text to use a fixed reply. Leaving the other fields empty gives an
 empty response.
@@ -20,7 +21,7 @@ empty response.
 | Setting | Default | When used |
 | --- | --- | --- |
 | Fallback response (`fallback_response`) | `im sorry dave i'm afraid i can't do that` | Tool use is disabled, there is no fresh utterance or pending tool result, or the router abstains or withholds a name-only hint. |
-| Tool completion response (`tool_result_response`) | `done` | After a tool result. Empty generates an in-character reply for a matched call and result, even if the follow-up offers no tools. |
+| Tool completion response (`tool_result_response`) | Empty (generate) | After a tool result. Empty generates an in-character reply for a matched call and result, even if the follow-up offers no tools. |
 | No-tools response (`no_tools_response`) | `...` | The request has no tools, including memory summarization requests without tools. |
 
 ## Defaults
@@ -81,7 +82,7 @@ set the environment variable before launching COVAS:NEXT so it also applies duri
 device discovery.
 
 The default Qwen model is `model/model-q4_k_m.gguf` paired with
-`model/router-adapter.gguf`. Use that pair for character feedback. If you stage
+`model/router-adapter.gguf` for tool calls and `model/response-adapter.gguf` for spoken feedback. If you stage
 another Qwen router GGUF in `model/`, restart COVAS:NEXT to expose the
 **Model file** picker. Retrieval uses Granite Embedding 97M Multilingual R2
 Q8_0 (`model/granite-embedding-97m-q8_0.gguf`) on the CPU. Both models run
@@ -121,7 +122,7 @@ near misses, including cases where the tool is unavailable.
 ## Local development and packaging
 
 From `plugin-action-router/`, run `uv run --locked python scripts/stage_local_assets.py`
-to verify and stage the locally cached Qwen, routing adapter, and Granite GGUF files. Use
+to verify and stage the locally cached Qwen, routing adapter, response adapter, and Granite GGUF files. Use
 `--download-qwen` or `--download-embedder` with `huggingface_hub` installed to
 fetch missing files. Use `--symlink` to link verified local assets during development.
 
@@ -137,6 +138,6 @@ uv run --locked python scripts/export_router_assets.py /path/to/output
 
 The exporter verifies and copies the original Q4_K_M base used for training and
 the matching fused-target F16 LoRA. The release workflow and local staging verify
-all three SHA-256 digests in `model/freeze.json` before installing the Qwen base as
-`model/model-q4_k_m.gguf`, the adapter as `model/router-adapter.gguf`, and the
+all four SHA-256 digests in `model/freeze.json` before installing the Qwen base as
+`model/model-q4_k_m.gguf`, the adapters as `model/router-adapter.gguf` and `model/response-adapter.gguf`, and the
 Granite embedder as `model/granite-embedding-97m-q8_0.gguf`.

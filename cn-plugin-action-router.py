@@ -59,23 +59,26 @@ from lib.PluginSettingDefinitions import (
 PLUGIN_DIR = Path(__file__).absolute().parent
 
 if __package__:
-    from .router_runtime.engine import ActionRouter, DEFAULT_EMBEDDER
+    from .router_runtime.engine import (
+        ActionRouter, DEFAULT_EMBEDDER, MODEL_FILE, RESPONSE_ADAPTER_FILE, ROUTER_ADAPTER_FILE,
+    )
     from .router_runtime.head import DEFAULT_MIN_CONFIDENCE
     from .router_runtime.native import list_devices
 else:
     sys.path.insert(0, str(PLUGIN_DIR))
     try:
-        from router_runtime.engine import ActionRouter, DEFAULT_EMBEDDER
+        from router_runtime.engine import (
+            ActionRouter, DEFAULT_EMBEDDER, MODEL_FILE, RESPONSE_ADAPTER_FILE, ROUTER_ADAPTER_FILE,
+        )
         from router_runtime.head import DEFAULT_MIN_CONFIDENCE
         from router_runtime.native import list_devices
     finally:
         sys.path.pop(0)
 
 FALLBACK_RESPONSE = "im sorry dave i'm afraid i can't do that"
-TOOL_RESULT_RESPONSE = "done"
+TOOL_RESULT_RESPONSE = ""
 NO_TOOLS_RESPONSE = "..."
-MODEL_FILE = "model-q4_k_m.gguf"
-ADAPTER_FILE = "router-adapter.gguf"
+ADAPTER_FILES = (ROUTER_ADAPTER_FILE, RESPONSE_ADAPTER_FILE)
 FEEDBACK_FALLBACK = "I couldn’t summarize the tool result."
 DEFAULT_THREADS = max(1, (os.cpu_count() or 4) // 2)
 SYNTHETIC_PREFIXES = (
@@ -200,7 +203,7 @@ def _discover_model_files(model_dir: Path) -> list[str]:
     try:
         return sorted(
             path.name for path in model_dir.iterdir()
-            if path.name not in (DEFAULT_EMBEDDER, ADAPTER_FILE)
+            if path.name not in (DEFAULT_EMBEDDER, *ADAPTER_FILES)
             and path.suffix.lower() == ".gguf" and path.is_file()
         )
     except OSError:
@@ -281,7 +284,7 @@ class ActionRouterLLMModel(LLMModel):
 
         model_dir = self.plugin_dir / "model"
         model_path = model_dir / Path(str(settings.get("model_file") or MODEL_FILE)).name
-        if model_path.name == ADAPTER_FILE:
+        if model_path.name in ADAPTER_FILES:
             model_path = model_dir / MODEL_FILE
         if not model_path.is_file():
             model_files = _discover_model_files(model_dir)

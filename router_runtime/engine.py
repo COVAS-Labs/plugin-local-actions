@@ -1,4 +1,5 @@
 """Uncached Typed-DSL inference with independent closed and open confidence gates."""
+import hashlib
 import json
 from dataclasses import dataclass
 from math import isfinite
@@ -15,6 +16,9 @@ from .retrieval import DEFAULT_EMBEDDER, Retriever, load_encoder, load_lookup_js
 
 
 _FROM_FREEZE = object()
+MODEL_FILE = "model-q4_k_m.gguf"
+ROUTER_ADAPTER_FILE = "router-adapter.gguf"
+RESPONSE_ADAPTER_FILE = "response-adapter.gguf"
 
 
 @dataclass
@@ -44,30 +48,42 @@ def _resolve_min_confidence(freeze_path, min_confidence) -> float:
     return value
 
 
-def _packaged_adapter(model_path, freeze_path):
+def _packaged_adapter(model_path, freeze_path, freeze, *, response=False):
     if freeze_path is None:
         return None
     freeze_path = Path(freeze_path)
     model_path = Path(model_path)
     # Resolve the directories, since the staged GGUF itself can be symlinked.
-    if (model_path.name != "model-q4_k_m.gguf"
-            or model_path.parent.resolve() != freeze_path.parent.resolve()
-            or not freeze_path.is_file()):
+    if model_path.name != MODEL_FILE or model_path.parent.resolve() != freeze_path.parent.resolve():
         return None
-    filename = json.loads(freeze_path.read_text(encoding="utf-8")).get("router_adapter")
-    if filename is not None:
-        if filename != "router-adapter.gguf":
-            raise ValueError("Unexpected filename for the packaged routing adapter")
-        path = freeze_path.with_name(filename)
-        if not path.is_file():
-            raise FileNotFoundError(f"Missing packaged routing adapter: {path}")
-        return path
-    return None
+    key, expected_filename, label = (
+        ("response_adapter", RESPONSE_ADAPTER_FILE, "response") if response
+        else ("router_adapter", ROUTER_ADAPTER_FILE, "routing")
+    )
+    filename = freeze.get(key)
+    if filename is None:
+        if response and "response_adapter_sha256" in freeze:
+            raise ValueError("Missing filename for the packaged response adapter")
+        return None
+    if filename != expected_filename:
+        raise ValueError(f"Unexpected filename for the packaged {label} adapter")
+    path = freeze_path.with_name(filename)
+    if not path.is_file():
+        raise FileNotFoundError(f"Missing packaged {label} adapter: {path}")
+    if response:
+        if not (expected := freeze.get("response_adapter_sha256")):
+            raise ValueError("Missing SHA-256 for the packaged response adapter")
+        with path.open("rb") as source:
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+        if digest != expected:
+            raise ValueError(f"{path}: expected SHA-256 {expected}, got {digest}")
+    return path
 
 
 class ActionRouter:
     def __init__(self, model_path, lookup_path, encoder_dir=None, native_dir=None,
-                 freeze_path=None, *, embedder_path=None, adapter_path=None, min_confidence=None, device="auto",
+                 freeze_path=None, *, embedder_path=None, adapter_path=None, response_adapter_path=None,
+                 min_confidence=None, device="auto",
                  n_gpu_layers=-1, n_threads=4, n_ctx=4096, shortlist_limit=10,
                  exclude_exact=False, verbose=False, open_string_tools=None,
                  open_min_confidence=None, max_open_tokens=None, require_verbatim=None,
@@ -98,7 +114,9 @@ class ActionRouter:
         if self.min_neighbor_sim is not None and not -1 <= self.min_neighbor_sim <= 1:
             raise ValueError("min_neighbor_sim must be between -1 and 1 or None")
         if adapter_path is None:
-            adapter_path = _packaged_adapter(model_path, freeze_path)
+            adapter_path = _packaged_adapter(model_path, freeze_path, freeze)
+        if response_adapter_path is None:
+            response_adapter_path = _packaged_adapter(model_path, freeze_path, freeze, response=True)
         if embedder_path is None:
             embedder_path = encoder_dir if encoder_dir is not None else Path(model_path).parent / DEFAULT_EMBEDDER
         if native_dir is None:
@@ -113,7 +131,8 @@ class ActionRouter:
             self.retriever = Retriever(supports, self.encoder)
             self.native = NativeBridge(model_path, native_dir, threads=n_threads,
                                        n_gpu_layers=n_gpu_layers, device=device, n_ctx=n_ctx,
-                                       verbose=verbose, adapter_path=adapter_path)
+                                       verbose=verbose, adapter_path=adapter_path,
+                                       response_adapter_path=response_adapter_path)
         except BaseException:
             self._close_encoder()
             raise

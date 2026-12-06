@@ -102,7 +102,12 @@ def list_devices(native_dir: str | Path) -> list[tuple[str, str, int]]:
 
 class NativeBridge:
     def __init__(self, model_path, native_dir, threads=4, n_gpu_layers=-1, device="auto",
-                 n_ctx=4096, verbose=False, *, adapter_path=None):
+                 n_ctx=4096, verbose=False, *, adapter_path=None, response_adapter_path=None):
+        if response_adapter_path is not None and adapter_path is None:
+            raise ValueError("A response adapter requires a routing adapter")
+        if (response_adapter_path is not None
+                and Path(response_adapter_path).resolve() == Path(adapter_path).resolve()):
+            raise ValueError("Routing and response adapters must be separate files")
         self.lib = _library(native_dir)
         self.n_ctx = n_ctx if n_ctx > 0 else 4096
         self.position = 0
@@ -115,31 +120,37 @@ class NativeBridge:
             self.close()
             raise RuntimeError(f"Failed to load Qwen GGUF on {device}")
         self.has_adapter = adapter_path is not None
-        self.has_feedback_sampler = False
-        if self.has_adapter:
-            try:
-                ptr = C.c_void_p
+        self.has_response_adapter = response_adapter_path is not None
+        ptr = C.c_void_p
+        try:
+            if self.has_adapter:
                 self.lib.router_load_adapter.argtypes = [ptr, C.c_char_p]
                 self.lib.router_load_adapter.restype = C.c_bool
                 self.lib.router_use_adapter.argtypes = [ptr, C.c_bool]
                 self.lib.router_use_adapter.restype = C.c_bool
+                path = Path(adapter_path).resolve()
+                if not self.lib.router_load_adapter(self.ctx, str(path).encode("utf-8")):
+                    raise RuntimeError(f"Could not attach the routing adapter {path}")
+            if self.has_response_adapter:
                 try:
+                    self.lib.router_load_response_adapter.argtypes = [ptr, C.c_char_p]
+                    self.lib.router_load_response_adapter.restype = C.c_bool
+                    self.lib.router_use_response_adapter.argtypes = [ptr]
+                    self.lib.router_use_response_adapter.restype = C.c_bool
                     self.lib.router_feedback_sampler_open.argtypes = [C.c_int, C.c_float]
                     self.lib.router_feedback_sampler_open.restype = ptr
                     self.lib.router_feedback_sample.argtypes = [ptr, ptr]
                     self.lib.router_feedback_sample.restype = C.c_int
                     self.lib.router_feedback_sampler_close.argtypes = [ptr]
                     self.lib.router_feedback_sampler_close.restype = None
-                    self.has_feedback_sampler = True
-                except AttributeError:
-                    # Older native builds can still route with the adapter.
-                    pass
-                path = Path(adapter_path).resolve()
-                if not self.lib.router_load_adapter(self.ctx, str(path).encode("utf-8")):
-                    raise RuntimeError(f"Could not attach the routing adapter {path}")
-            except BaseException:
-                self.close()
-                raise
+                except AttributeError as exc:
+                    raise RuntimeError("The response adapter requires an updated native bridge") from exc
+                path = Path(response_adapter_path).resolve()
+                if not self.lib.router_load_response_adapter(self.ctx, str(path).encode("utf-8")):
+                    raise RuntimeError(f"Could not load the response adapter {path}")
+        except BaseException:
+            self.close()
+            raise
 
     def close(self):
         if self.ctx:
@@ -185,10 +196,8 @@ class NativeBridge:
         self.decode(self.tokens(prompt), output=1)
 
     def feedback(self, prompt, limit=256):
-        if not self.ctx or not self.has_adapter:
-            raise RuntimeError("Character feedback requires the base Qwen model and routing adapter")
-        if not self.has_feedback_sampler:
-            raise RuntimeError("Character feedback sampling requires an updated native bridge")
+        if not self.has_response_adapter:
+            raise RuntimeError("Character feedback requires the response adapter")
         tokens = self.tokens(prompt)
         limit = min(limit, self.n_ctx - len(tokens))
         if limit < 1:
@@ -197,28 +206,28 @@ class NativeBridge:
         if not sampler:
             raise RuntimeError("Could not initialize the tool reply sampler")
         try:
-            if not self.lib.router_use_adapter(self.ctx, False):
-                raise RuntimeError("Could not disable the routing adapter")
+            if not self.lib.router_use_response_adapter(self.ctx):
+                raise RuntimeError("Could not activate the response adapter")
+            self.position = 0
+            self.decode(tokens, output=1)
+            pieces = []
+            for _ in range(limit):
+                token = self.lib.router_feedback_sample(self.ctx, sampler)
+                if token < 0:
+                    raise RuntimeError("No next token for the tool reply")
+                if self.lib.router_eog(self.ctx, token):
+                    return b"".join(pieces).decode("utf-8", "replace")
+                pieces.append(self.piece(token))
+                self.decode(np.array([token], np.int32), output=1)
+            raise RuntimeError("Tool reply exhausted its token budget")
+        finally:
+            self.position = 0
             try:
-                self.position = 0
-                self.decode(tokens, output=1)
-                pieces = []
-                for _ in range(limit):
-                    token = self.lib.router_feedback_sample(self.ctx, sampler)
-                    if token < 0:
-                        raise RuntimeError("No next token for the tool reply")
-                    if self.lib.router_eog(self.ctx, token):
-                        return b"".join(pieces).decode("utf-8", "replace")
-                    pieces.append(self.piece(token))
-                    self.decode(np.array([token], np.int32), output=1)
-                raise RuntimeError("Tool reply exhausted its token budget")
+                self.lib.router_feedback_sampler_close(sampler)
             finally:
-                self.position = 0
                 if not self.lib.router_use_adapter(self.ctx, True):
                     self.close()
                     raise RuntimeError("Could not restore the routing adapter")
-        finally:
-            self.lib.router_feedback_sampler_close(sampler)
 
     def piece(self, token):
         piece = C.create_string_buffer(1024)

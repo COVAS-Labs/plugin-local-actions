@@ -70,6 +70,9 @@ jobs:
                    "model-q4_k_m.gguf", freeze["model_sha256"]),
                   (repo, revision, freeze["router_adapter_filename"],
                    freeze["router_adapter"], freeze["router_adapter_sha256"]),
+                  (freeze["response_adapter_source"], freeze["response_adapter_revision"],
+                   freeze["response_adapter_filename"], freeze["response_adapter"],
+                   freeze["response_adapter_sha256"]),
                   (freeze["embedder_source"], None, freeze["embedder_filename"],
                    freeze["embedder"], freeze["embedder_sha256"]),
               ]

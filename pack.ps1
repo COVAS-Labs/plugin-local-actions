@@ -32,7 +32,7 @@ try {
 
     $files = @('cn-plugin-action-router.py', 'manifest.json', '__init__.py', 'lookup.json', 'requirements.txt')
     $modelFiles = @('model/freeze.json', 'model/model-q4_k_m.gguf', 'model/router-adapter.gguf',
-        'model/granite-embedding-97m-q8_0.gguf')
+        'model/response-adapter.gguf', 'model/granite-embedding-97m-q8_0.gguf')
     $directories = @('router_runtime', 'native')
     foreach ($file in ($files + $modelFiles)) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing file: $file" }
@@ -67,6 +67,15 @@ try {
     }
     finally {
         $archive.Dispose()
+    }
+
+    try {
+        & python scripts/verify_package.py $archivePath
+        if ($LASTEXITCODE -ne 0) { throw "Package verification failed ($LASTEXITCODE)" }
+    }
+    catch {
+        Remove-Item -LiteralPath $archivePath -Force
+        throw
     }
 }
 finally {
