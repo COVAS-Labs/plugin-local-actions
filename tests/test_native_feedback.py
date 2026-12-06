@@ -16,6 +16,7 @@ def bridge(monkeypatch):
     bridge.ctx = object()
     bridge.has_adapter = True
     bridge.has_response_adapter = True
+    bridge.has_feedback_sampler_v2 = True
     bridge.n_ctx = 512
     bridge.position = 0
     bridge.tokens = Mock(return_value=np.array([1, 2, 3], dtype=np.int32))
@@ -24,7 +25,8 @@ def bridge(monkeypatch):
     bridge.lib.router_decode.return_value = 0
     bridge.lib.router_use_adapter.return_value = True
     bridge.lib.router_use_response_adapter.return_value = True
-    bridge.lib.router_feedback_sampler_open.return_value = object()
+    bridge.lib.router_feedback_sampler_open_v2.return_value = object()
+    bridge.lib.router_feedback_sampler_open.return_value = bridge.lib.router_feedback_sampler_open_v2.return_value
     bridge.lib.router_eog.side_effect = lambda ctx, token: token == 0
     return bridge
 
@@ -34,8 +36,8 @@ def test_feedback_finishes_within_expanded_default_budget(bridge):
 
     assert bridge.feedback("Tool result") == "x" * 255
     assert bridge.position == 0
-    sampler = bridge.lib.router_feedback_sampler_open.return_value
-    bridge.lib.router_feedback_sampler_open.assert_called_once_with(40, 0.7)
+    sampler = bridge.lib.router_feedback_sampler_open_v2.return_value
+    bridge.lib.router_feedback_sampler_open_v2.assert_called_once_with(bridge.ctx, 40, 0.9, 0.06, 0.5, 1.08, 64, 0)
     assert bridge.lib.router_feedback_sample.call_args_list == [call(bridge.ctx, sampler)] * 256
     bridge.lib.router_feedback_sampler_close.assert_called_once_with(sampler)
     bridge.lib.router_use_response_adapter.assert_called_once_with(bridge.ctx)
@@ -75,7 +77,7 @@ def test_feedback_stops_at_remaining_context(bridge):
 
 def test_feedback_opens_a_new_sampler_for_each_reply(bridge):
     first, second = object(), object()
-    bridge.lib.router_feedback_sampler_open.side_effect = [first, second]
+    bridge.lib.router_feedback_sampler_open_v2.side_effect = [first, second]
     bridge.lib.router_feedback_sample.return_value = 0
 
     assert bridge.feedback("First tool result") == ""

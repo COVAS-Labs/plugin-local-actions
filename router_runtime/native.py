@@ -121,6 +121,7 @@ class NativeBridge:
             raise RuntimeError(f"Failed to load Qwen GGUF on {device}")
         self.has_adapter = adapter_path is not None
         self.has_response_adapter = response_adapter_path is not None
+        self.has_feedback_sampler_v2 = False
         ptr = C.c_void_p
         try:
             if self.has_adapter:
@@ -145,6 +146,14 @@ class NativeBridge:
                     self.lib.router_feedback_sampler_close.restype = None
                 except AttributeError as exc:
                     raise RuntimeError("The response adapter requires an updated native bridge") from exc
+                try:
+                    self.lib.router_feedback_sampler_open_v2.argtypes = [
+                        ptr, C.c_int, C.c_float, C.c_float, C.c_float, C.c_float, C.c_int, C.c_uint32
+                    ]
+                    self.lib.router_feedback_sampler_open_v2.restype = ptr
+                    self.has_feedback_sampler_v2 = True
+                except AttributeError:
+                    pass
                 path = Path(response_adapter_path).resolve()
                 if not self.lib.router_load_response_adapter(self.ctx, str(path).encode("utf-8")):
                     raise RuntimeError(f"Could not load the response adapter {path}")
@@ -195,14 +204,32 @@ class NativeBridge:
         self.position = 0
         self.decode(self.tokens(prompt), output=1)
 
-    def feedback(self, prompt, limit=256):
+    def feedback(
+        self,
+        prompt,
+        limit=256,
+        *,
+        top_k=40,
+        top_p=0.9,
+        min_p=0.06,
+        temperature=0.5,
+        repeat_penalty=1.08,
+        repeat_last_n=64,
+        seed=0,
+    ):
         if not self.has_response_adapter:
             raise RuntimeError("Character feedback requires the response adapter")
         tokens = self.tokens(prompt)
         limit = min(limit, self.n_ctx - len(tokens))
         if limit < 1:
             raise ValueError("No context space for a tool reply")
-        sampler = self.lib.router_feedback_sampler_open(40, 0.7)
+        if self.has_feedback_sampler_v2:
+            sampler = self.lib.router_feedback_sampler_open_v2(
+                self.ctx, int(top_k), float(top_p), float(min_p), float(temperature),
+                float(repeat_penalty), int(repeat_last_n), int(seed),
+            )
+        else:
+            sampler = self.lib.router_feedback_sampler_open(int(top_k), float(temperature))
         if not sampler:
             raise RuntimeError("Could not initialize the tool reply sampler")
         try:
