@@ -121,7 +121,6 @@ class NativeBridge:
             raise RuntimeError(f"Failed to load Qwen GGUF on {device}")
         self.has_adapter = adapter_path is not None
         self.has_response_adapter = response_adapter_path is not None
-        self.has_feedback_sampler_v2 = False
         ptr = C.c_void_p
         try:
             if self.has_adapter:
@@ -138,7 +137,9 @@ class NativeBridge:
                     self.lib.router_load_response_adapter.restype = C.c_bool
                     self.lib.router_use_response_adapter.argtypes = [ptr]
                     self.lib.router_use_response_adapter.restype = C.c_bool
-                    self.lib.router_feedback_sampler_open.argtypes = [C.c_int, C.c_float]
+                    self.lib.router_feedback_sampler_open.argtypes = [
+                        ptr, C.c_int, C.c_float, C.c_float, C.c_float, C.c_float, C.c_int, C.c_uint32
+                    ]
                     self.lib.router_feedback_sampler_open.restype = ptr
                     self.lib.router_feedback_sample.argtypes = [ptr, ptr]
                     self.lib.router_feedback_sample.restype = C.c_int
@@ -146,14 +147,6 @@ class NativeBridge:
                     self.lib.router_feedback_sampler_close.restype = None
                 except AttributeError as exc:
                     raise RuntimeError("The response adapter requires an updated native bridge") from exc
-                try:
-                    self.lib.router_feedback_sampler_open_v2.argtypes = [
-                        ptr, C.c_int, C.c_float, C.c_float, C.c_float, C.c_float, C.c_int, C.c_uint32
-                    ]
-                    self.lib.router_feedback_sampler_open_v2.restype = ptr
-                    self.has_feedback_sampler_v2 = True
-                except AttributeError:
-                    pass
                 path = Path(response_adapter_path).resolve()
                 if not self.lib.router_load_response_adapter(self.ctx, str(path).encode("utf-8")):
                     raise RuntimeError(f"Could not load the response adapter {path}")
@@ -223,13 +216,10 @@ class NativeBridge:
         limit = min(limit, self.n_ctx - len(tokens))
         if limit < 1:
             raise ValueError("No context space for a tool reply")
-        if self.has_feedback_sampler_v2:
-            sampler = self.lib.router_feedback_sampler_open_v2(
-                self.ctx, int(top_k), float(top_p), float(min_p), float(temperature),
-                float(repeat_penalty), int(repeat_last_n), int(seed),
-            )
-        else:
-            sampler = self.lib.router_feedback_sampler_open(int(top_k), float(temperature))
+        sampler = self.lib.router_feedback_sampler_open(
+            self.ctx, int(top_k), float(top_p), float(min_p), float(temperature),
+            float(repeat_penalty), int(repeat_last_n), int(seed),
+        )
         if not sampler:
             raise RuntimeError("Could not initialize the tool reply sampler")
         try:

@@ -244,16 +244,7 @@ ROUTER_API int router_greedy(Router *router) {
     return std::isfinite(*best) ? static_cast<int>(best - logits) : -1;
 }
 
-ROUTER_API llama_sampler *router_feedback_sampler_open(int top_k, float temperature) {
-    auto *sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
-    if (!sampler) return nullptr;
-    llama_sampler_chain_add(sampler, llama_sampler_init_top_k(top_k));
-    llama_sampler_chain_add(sampler, llama_sampler_init_temp(temperature));
-    llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
-    return sampler;
-}
-
-ROUTER_API llama_sampler *router_feedback_sampler_open_v2(
+ROUTER_API llama_sampler *router_feedback_sampler_open(
     Router *router, int top_k, float top_p, float min_p, float temperature,
     float repeat_penalty, int repeat_last_n, uint32_t seed) {
     if (!router || !router->model) return nullptr;
