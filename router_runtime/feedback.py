@@ -1,23 +1,12 @@
 """Render the post-tool subset of the pinned Qwen3.5 chat template."""
 import json
-import re
 from html import escape
-
-
-_BUILDER_LANGUAGE_RE = re.compile(
-    r"Always respond in [^.]+ regardless of the language spoken to you\.",
-    re.IGNORECASE,
-)
 
 
 def prompt(messages: list[dict]) -> str:
     system = ""
     if messages and messages[0].get("role") == "system":
-        raw_system = _BUILDER_LANGUAGE_RE.sub(
-            "Always respond in English regardless of the language spoken to you.",
-            messages[0]["content"].strip(),
-        )
-        system = escape(raw_system, quote=False) + "\n\n"
+        system = escape(messages[0]["content"].strip(), quote=False) + "\n\n"
         messages = messages[1:]
 
     roles = tuple(message.get("role") for message in messages)
@@ -48,12 +37,13 @@ def prompt(messages: list[dict]) -> str:
     tool_text = escape(result["content"].strip(), quote=False)
     return (
         f"<|im_start|>system\n{system}"
-        "Always respond in natural spoken English only, even if the character prompt or pilot uses another language. "
-        "Match the character's tone, formality, humor, vulgarity, and verbosity. "
+        "Always respond in natural spoken text in the language specified by the character prompt "
+        "(or English if no language is specified), regardless of the language spoken by the pilot. "
+        "Match the character's tone, formality, humor, vulgarity, and verbosity, and vary your phrasing naturally. "
         "Report only the actual facts and outcome from the tool result: never claim success on a failure, "
         "never invent details, and keep numbers and trends accurate. "
         "Output plain spoken text ready for text-to-speech: keep ordinary numbers as digits, "
-        "write out units and symbols in words, and use no Markdown, lists, labels, or stage directions.<|im_end|>\n"
+        "write out units and symbols in words in the target language, and use no Markdown, lists, labels, or stage directions.<|im_end|>\n"
         f"{user_turn}"
         "<|im_start|>assistant\n<think>\n\n</think>\n\n<tool_call>\n"
         f"<function={name}>\n{''.join(parameters)}</function>\n</tool_call><|im_end|>\n"
