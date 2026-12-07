@@ -1,1 +1,2 @@
 # No extra Python dependencies. Qwen and Granite run via bundled llama.cpp.
+# Optional fallback LLM reuses COVAS:NEXT's OpenAILLMModel.

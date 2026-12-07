@@ -5,18 +5,52 @@ Select **Action Router (Qwen3.5-0.8B)** in the main LLM settings. The provider I
 
 The local Qwen3.5-0.8B V4 Typed-DSL router takes the latest user utterance and the tools
 offered by COVAS:NEXT. A complete, accepted decision returns one tool call with typed
-arguments. This version runs without a fallback LLM or prompt caching.
+arguments. Everything else can either use the built-in local responses or pass through
+transparently to an optional OpenAI-compatible **Fallback LLM** (off by default).
 
-The provider's **Responses** settings let you customize these sentences. Leaving
-**Tool completion response** empty lets Qwen generate a spoken reply using the active
-character prompt, the executed call and its result, and the latest request when present.
-This also covers actions triggered directly from the UI. Qwen uses the
-same loaded base for both passes and switches to the R1 epoch 1 response adapter while writing
-the reply. Generated feedback is enabled by default on new configurations. If an upgrade
-retains a saved reply such as `done`, clear **Tool completion response** to try generation. Generated replies use top-k sampling with `k = 40` and temperature
-`0.7`, with a 256-token budget capped by the remaining context.
-Enter text to use a fixed reply. Leaving the other fields empty gives an
-empty response.
+### Fallback LLM (optional)
+
+Enable **Enable fallback LLM** under **Fallback LLM (OpenAI-compatible)** to delegate
+every turn the local router does not handle directly to a standard OpenAI-compatible LLM
+via COVAS:NEXT's `OpenAILLMModel`:
+
+- **Complex or uncertain actions (`hint` / call fallback):** passed through with the full
+  `messages`, `tools`, and `tool_choice` so the fallback LLM can execute tool calls or
+  answer conversationally.
+- **Follow-ups to fallback tool calls & parallel/unmatched tool results:** automatically
+  routed back to the fallback LLM so multi-step tool chains work transparently.
+- **Conversation, game events, and memory summaries:** passed through unmodified,
+  preserving COVAS:NEXT's prompt structure and prefix caching.
+- **Local tool completions:** continue using the fast local spoken-response adapter (or
+  custom **Tool completion response**) by default. Enable **Use fallback LLM for local
+  tool responses** to send those to the fallback LLM as well.
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| Enable fallback LLM (`fallback_llm_enabled`) | `false` | Turns on transparent fallback to the configured endpoint. |
+| Base URL (`fallback_llm_base_url`) | `https://api.openai.com/v1` | OpenAI-compatible API root (e.g. `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, or `http://localhost:1234/v1`). |
+| API key (`fallback_llm_api_key`) | Empty | Masked in the UI. Leave empty for local endpoints without authentication. |
+| Model name (`fallback_llm_model`) | Empty | Exact model ID served by the endpoint; required when enabled. |
+| Temperature (`fallback_llm_temperature`) | `1.0` | Sampling temperature (`0.0`–`2.0`). |
+| Reasoning effort (`fallback_llm_reasoning_effort`) | `default` | `default` omits the parameter; otherwise sent as `reasoning_effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`). |
+| Use fallback LLM for local tool responses (`fallback_llm_tool_results`) | `false` | Off keeps local router tool completions on the local response adapter. |
+
+Fallback requests reuse COVAS:NEXT's `OpenAILLMModel` directly (including tool schema
+normalization, retries, usage stats, and `LLMError` reporting). Restart an active
+conversation after changing provider settings.
+
+### Responses (offline / local)
+
+The provider's **Responses** settings apply when the fallback LLM is off (and **Tool
+completion response** also applies to local router actions while **Use fallback LLM for
+local tool responses** is off). Leaving **Tool completion response** empty lets Qwen
+generate a spoken reply using the active character prompt, the executed call and its
+result, and the latest request when present. This also covers actions triggered directly
+from the UI. Qwen uses the same loaded base for both passes and switches to the response
+adapter while writing the reply. Generated feedback is enabled by default on new
+configurations. If an upgrade retains a saved reply such as `done`, clear **Tool
+completion response** to try generation. Enter text to use a fixed reply. Leaving the
+other fields empty gives an empty response.
 
 | Setting | Default | When used |
 | --- | --- | --- |
