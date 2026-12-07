@@ -107,8 +107,13 @@ def test_device_and_model_settings(entrypoint, monkeypatch, tmp_path):
     manifest = entrypoint.PluginManifest((PLUGIN_DIR / "manifest.json").read_text())
 
     def fields():
+        from lib.PluginSettingDefinitions import settings_fields
         provider = entrypoint.ActionRouterPlugin(manifest).model_providers[0]
-        return {field["key"]: field for grid in provider["settings_config"] for field in grid["fields"]}
+        return {
+            field["key"]: field
+            for grid in provider["settings_config"]
+            for field in settings_fields(grid["fields"])
+        }
 
     assert "model_file" not in fields()
     model_dir = tmp_path / "model"
@@ -125,7 +130,7 @@ def test_device_and_model_settings(entrypoint, monkeypatch, tmp_path):
     ]
     assert settings["device"]["select_options"][-1]["label"] == "Vulkan0: Radeon"
     assert settings["model_file"]["default_value"] == "model-q4_k_m.gguf"
-    assert {key: field["default_value"] for key, field in settings.items()} == {
+    assert {key: field["default_value"] for key, field in settings.items() if "default_value" in field} == {
         "model_file": "model-q4_k_m.gguf",
         "device": "auto",
         "vulkan_visible_devices": "",
@@ -136,6 +141,13 @@ def test_device_and_model_settings(entrypoint, monkeypatch, tmp_path):
         "min_confidence": 0.82,
         "lookup_file": "lookup.json",
         "verbose": False,
+        "fallback_llm_enabled": False,
+        "fallback_llm_base_url": "https://api.openai.com/v1",
+        "fallback_llm_api_key": "",
+        "fallback_llm_model": "",
+        "fallback_llm_temperature": 1.0,
+        "fallback_llm_reasoning_effort": "default",
+        "fallback_llm_tool_results": False,
         "fallback_response": REFUSAL,
         "non_call_response": NON_CALL_REFUSAL,
         "tool_result_response": "",
