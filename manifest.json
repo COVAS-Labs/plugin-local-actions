@@ -1,7 +1,7 @@
 {
   "guid": "4bb9f82c-fe91-4b1e-b1ff-e0f33b0f5c43",
   "name": "COVAS:NEXT Plugin Action Router",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "author": "COVAS-Labs",
   "repository": "https://github.com/COVAS-Labs/plugin-local-actions",
   "description": "Local Qwen3.5-0.8B tool calls and in-character spoken tool responses for COVAS:NEXT with Vulkan GPU support",
