@@ -62,7 +62,7 @@ from lib.PluginSettingDefinitions import (
 PLUGIN_DIR = Path(__file__).absolute().parent
 
 if __package__:
-    from .router_runtime.codec import NAME_ONLY, _permits_open_text, schemas as tool_schemas
+    from .router_runtime.codec import _permits_open_text, schemas as tool_schemas
     from .router_runtime.engine import (
         ActionRouter, DEFAULT_EMBEDDER, MODEL_FILE, RESPONSE_ADAPTER_FILE, ROUTER_ADAPTER_FILE,
     )
@@ -77,7 +77,7 @@ if __package__:
 else:
     sys.path.insert(0, str(PLUGIN_DIR))
     try:
-        from router_runtime.codec import NAME_ONLY, _permits_open_text, schemas as tool_schemas
+        from router_runtime.codec import _permits_open_text, schemas as tool_schemas
         from router_runtime.engine import (
             ActionRouter, DEFAULT_EMBEDDER, MODEL_FILE, RESPONSE_ADAPTER_FILE, ROUTER_ADAPTER_FILE,
         )
@@ -140,9 +140,25 @@ DEFAULT_THREADS = max(1, (os.cpu_count() or 4) // 2)
 
 
 def _is_complex_tool(name: str, schema: dict[str, Any] | None) -> bool:
-    if name in NAME_ONLY:
-        return True
     return isinstance(schema, dict) and _permits_open_text(schema)
+
+
+def _fallback_tool_choice(result: Any, original_tool_choice: Any, offered_names: set[str]) -> Any:
+    if original_tool_choice not in (None, "auto"):
+        return original_tool_choice
+    confident_tool = getattr(result, "confident_tool", None)
+    if confident_tool is None:
+        kind = getattr(result, "kind", None)
+        decision = getattr(result, "decision", None)
+        if kind == "hint" and isinstance(decision, str):
+            confident_tool = decision
+        elif kind == "call" and isinstance(decision, dict) and isinstance(decision.get("name"), str):
+            confident_tool = decision["name"]
+    if isinstance(confident_tool, str) and confident_tool in offered_names:
+        return {"type": "function", "function": {"name": confident_tool}}
+    if getattr(result, "confident_call", False):
+        return "required"
+    return original_tool_choice
 
 
 def _user_text(message: dict) -> str | None:
@@ -571,12 +587,15 @@ class ActionRouterLLMModel(LLMModel):
         except Exception as exc:
             raise LLMError(f"Action Router inference failed: {exc}", exc) from exc
 
+        offered = tool_schemas(tools)
+        offered_names = set(offered)
+
         if result.kind == "call" and isinstance(result.decision, dict):
             name = result.decision["name"]
-            offered = tool_schemas(tools)
             is_complex = _is_complex_tool(name, offered.get(name))
             if (is_complex and not self.local_complex_tool_calls) or (not is_complex and not self.local_simple_tool_calls):
-                return self._fallback_or_dismiss(messages, tools, tool_choice)
+                fallback_choice = _fallback_tool_choice(result, tool_choice, offered_names)
+                return self._fallback_or_dismiss(messages, tools, fallback_choice)
             call = self._tool_call(name, result.decision.get("arguments") or {}, index=0)
             call_id = _tool_call_id(call)
             if call_id:
@@ -598,7 +617,8 @@ class ActionRouterLLMModel(LLMModel):
 
         if self.local_complex_tool_calls:
             return self._run_local_complex_tool(messages, tools, utterance, started_at)
-        return self._fallback_or_dismiss(messages, tools, tool_choice)
+        fallback_choice = _fallback_tool_choice(result, tool_choice, offered_names)
+        return self._fallback_or_dismiss(messages, tools, fallback_choice)
 
     def close(self) -> None:
         with self._lock:

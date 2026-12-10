@@ -43,6 +43,8 @@ class RouteResult:
     shortlist_names: list[str]
     completion: str
     confident_non_call: bool = False
+    confident_call: bool = False
+    confident_tool: str | None = None
 
 
 def _resolve_min_confidence(freeze_path, min_confidence) -> float:
@@ -168,7 +170,10 @@ class ActionRouter:
         self.native.prefill(prompt(tools, utterance, neighbors, self.policy))
         prompt_tokens = self.native.position
 
-        def finish(stage, decision=None, confidence=0.0, completion="", output_tokens=0):
+        def finish(
+            stage, decision=None, confidence=0.0, completion="", output_tokens=0,
+            *, confident_call=False, confident_tool=None,
+        ):
             kind = "fallback" if decision is None else "hint" if isinstance(decision, str) else "call"
             non_call = (
                 kind == "fallback"
@@ -177,7 +182,9 @@ class ActionRouter:
             )
             return RouteResult(decision, kind, confidence, k, prompt_tokens, output_tokens, stage,
                                (perf_counter() - started) * 1000, names, completion,
-                               confident_non_call=non_call)
+                               confident_non_call=non_call,
+                               confident_call=confident_call,
+                               confident_tool=confident_tool)
 
         grammar = self.native.compile(tools, self.policy)
         gate = GateV3(offered, self.policy, min_confidence=self.min_confidence,
@@ -191,8 +198,23 @@ class ActionRouter:
         else:
             confidence = gate.confidence if result.ids else 0.0
 
+        is_confident_call = (
+            result.aborted != "token0_fallback"
+            and gate.call_logprob is not None
+            and gate.call_confidence >= self.min_confidence
+        )
+        resolved_name = gate.resolved_tool_name(completed=not result.aborted)
+        confident_tool = (
+            resolved_name
+            if is_confident_call and resolved_name is not None and gate.name_confidence >= self.min_confidence
+            else None
+        )
+
         if result.aborted:
-            return finish(result.aborted, confidence=confidence, completion=completion, output_tokens=output_tokens)
+            return finish(
+                result.aborted, confidence=confidence, completion=completion, output_tokens=output_tokens,
+                confident_call=is_confident_call, confident_tool=confident_tool,
+            )
 
         try:
             decision = parse(completion, offered, self.policy)
@@ -200,12 +222,23 @@ class ActionRouter:
             decision = None
         if decision is None:
             stage = "fallback" if completion == "FALLBACK" else "schema_fallback"
-            return finish(stage, confidence=confidence, completion=completion, output_tokens=output_tokens)
+            return finish(
+                stage, confidence=confidence, completion=completion, output_tokens=output_tokens,
+                confident_call=is_confident_call if stage != "fallback" else False,
+                confident_tool=confident_tool if stage != "fallback" else None,
+            )
 
         if reason := gate.reject(decision, utterance):
-            return finish(reason, confidence=confidence, completion=completion, output_tokens=output_tokens)
+            return finish(
+                reason, confidence=confidence, completion=completion, output_tokens=output_tokens,
+                confident_call=is_confident_call, confident_tool=confident_tool,
+            )
 
-        return finish("accepted", decision, confidence, completion, output_tokens)
+        accepted_tool = decision if isinstance(decision, str) else decision["name"]
+        return finish(
+            "accepted", decision, confidence, completion, output_tokens,
+            confident_call=True, confident_tool=accepted_tool,
+        )
 
     def feedback(self, messages: list[dict]) -> str:
         rendered = feedback_prompt(messages)

@@ -241,13 +241,17 @@ def test_simple_vs_complex_tool_call_toggles(entrypoint, monkeypatch, make_model
     assert usage.model_name == "qwen3.5-0.8b-action-router"
     fallback.generate.assert_not_called()
 
-    # Even if router somehow emitted an open-text tool call while complex=False, it falls back
+    # Even if router somehow emitted an open-text tool call while complex=False, it falls back with specific function
     model._router.predict.return_value = SimpleNamespace(
         kind="call", decision={"name": "web_search_agent", "arguments": {"query": "tritium"}},
-        confident_non_call=False, stage="accepted", prompt_tokens=12, output_tokens=3, completion="",
+        confident_non_call=False, confident_call=True, confident_tool="web_search_agent",
+        stage="accepted", prompt_tokens=12, output_tokens=3, completion="",
     )
     assert model.generate(MESSAGES, TOOLS)[:2] == (None, [fallback_call])
-    fallback.generate.assert_called_once()
+    fallback.generate.assert_called_once_with(
+        MESSAGES, tools=TOOLS,
+        tool_choice={"type": "function", "function": {"name": "web_search_agent"}},
+    )
 
     # 2. complex=True: hint/call-fallback runs unadapted complete_complex_tool locally
     complex_local = make_model(local_complex_tool_calls=True)
@@ -272,6 +276,101 @@ def test_simple_vs_complex_tool_call_toggles(entrypoint, monkeypatch, make_model
     )
     assert all_off.generate(MESSAGES, TOOLS)[:2] == (None, [fallback_call])
     all_off._load_router.assert_not_called()
+
+
+def test_fallback_tool_choice_uses_required_or_specific_function(entrypoint, monkeypatch, make_model):
+    fallback = Mock()
+    fallback.generate.return_value = ("ok", None, _usage())
+    monkeypatch.setattr(entrypoint, "OpenAILLMModel", Mock(return_value=fallback))
+
+    model = make_model(fallback_llm_enabled=True, fallback_llm_model="gpt-4.1-mini")
+    model._router = Mock()
+
+    # 1. Router is certain it's a tool call, but exact tool is unknown -> tool_choice="required"
+    model._router.predict.return_value = SimpleNamespace(
+        kind="fallback", decision=None, confident_non_call=False,
+        confident_call=True, confident_tool=None,
+        stage="low_confidence", prompt_tokens=10, output_tokens=2, completion="CALL web",
+    )
+    model.generate(MESSAGES, TOOLS, "auto")
+    assert fallback.generate.call_args.kwargs["tool_choice"] == "required"
+
+    # 2. Router is certain it's a tool call AND knows exact tool -> tool_choice={"type":"function",...}
+    model._router.predict.return_value = SimpleNamespace(
+        kind="hint", decision="web_search_agent", confident_non_call=False,
+        confident_call=True, confident_tool="web_search_agent",
+        stage="accepted", prompt_tokens=10, output_tokens=3, completion="CALL web_search_agent",
+    )
+    model.generate(MESSAGES, TOOLS, None)
+    assert fallback.generate.call_args.kwargs["tool_choice"] == {
+        "type": "function", "function": {"name": "web_search_agent"},
+    }
+
+    # 3. Router is uncertain even whether it's a tool call -> preserve original tool_choice
+    model._router.predict.return_value = SimpleNamespace(
+        kind="fallback", decision=None, confident_non_call=False,
+        confident_call=False, confident_tool=None,
+        stage="low_confidence", prompt_tokens=10, output_tokens=1, completion="CALL",
+    )
+    model.generate(MESSAGES, TOOLS, "auto")
+    assert fallback.generate.call_args.kwargs["tool_choice"] == "auto"
+
+
+def test_integers_and_numbers_are_simple_unless_router_is_uncertain(entrypoint, monkeypatch, make_model):
+    import sys
+    sys.path.insert(0, str(PLUGIN_DIR))
+    from router_runtime.codec import Policy, view
+
+    numeric_tool = {
+        "type": "function",
+        "function": {
+            "name": "fireWeapons",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "duration": {"type": "number"},
+                    "repetitions": {"type": "integer"},
+                },
+            },
+        },
+    }
+    simple_only_policy = Policy(open_string_tools=frozenset())
+    assert view("fireWeapons", numeric_tool["function"]["parameters"], simple_only_policy) is not None
+    assert view("web_search_agent", COMPLEX_TOOL["function"]["parameters"], simple_only_policy) is None
+    assert not entrypoint._is_complex_tool("fireWeapons", numeric_tool["function"]["parameters"])
+    assert entrypoint._is_complex_tool("web_search_agent", COMPLEX_TOOL["function"]["parameters"])
+
+    fallback = Mock()
+    fallback.generate.return_value = ("fallback", None, _usage())
+    monkeypatch.setattr(entrypoint, "OpenAILLMModel", Mock(return_value=fallback))
+
+    model = make_model(
+        local_simple_tool_calls=True, local_complex_tool_calls=False,
+        fallback_llm_enabled=True, fallback_llm_model="gpt-4.1-mini",
+    )
+    model._router = Mock()
+
+    # Confident call on unbounded integer/float tool executes locally as simple
+    model._router.predict.return_value = SimpleNamespace(
+        kind="call", decision={"name": "fireWeapons", "arguments": {"duration": 2.5, "repetitions": 3}},
+        confident_non_call=False, confident_call=True, confident_tool="fireWeapons",
+        stage="accepted", prompt_tokens=12, output_tokens=6, completion="CALL fireWeapons duration=2.5 repetitions=3",
+    )
+    text, calls, _ = model.generate(MESSAGES, [numeric_tool, COMPLEX_TOOL])
+    assert text is None and calls[0].function.name == "fireWeapons"
+    fallback.generate.assert_not_called()
+
+    # Uncertain numeric arg falls back to LLM with exact function forced in tool_choice
+    model._router.predict.return_value = SimpleNamespace(
+        kind="fallback", decision=None, confident_non_call=False,
+        confident_call=True, confident_tool="fireWeapons",
+        stage="low_open_confidence", prompt_tokens=12, output_tokens=6, completion="CALL fireWeapons duration=2.5",
+    )
+    model.generate(MESSAGES, [numeric_tool, COMPLEX_TOOL])
+    fallback.generate.assert_called_once_with(
+        MESSAGES, tools=[numeric_tool, COMPLEX_TOOL],
+        tool_choice={"type": "function", "function": {"name": "fireWeapons"}},
+    )
 
 
 def test_load_router_sets_policy_from_complex_tool_toggle(entrypoint, monkeypatch, tmp_path):
@@ -435,7 +534,8 @@ def test_real_openai_llm_model_end_to_end_tool_call_and_error(entrypoint, monkey
     model._router = Mock()
     model._router.predict.return_value = SimpleNamespace(
         kind="fallback", decision=None, confident_non_call=False,
-        stage="test", prompt_tokens=10, output_tokens=2, completion="",
+        confident_call=True, confident_tool=None,
+        stage="low_confidence", prompt_tokens=10, output_tokens=2, completion="",
     )
 
     text, calls, usage = model.generate(MESSAGES, TOOLS, "auto")
@@ -448,9 +548,20 @@ def test_real_openai_llm_model_end_to_end_tool_call_and_error(entrypoint, monkey
     body = json.loads(requests[0].content)
     assert body["messages"] == MESSAGES
     assert [t["function"]["name"] for t in body["tools"]] == ["landingGearToggle", "web_search_agent"]
-    assert body["tool_choice"] == "auto"
+    assert body["tool_choice"] == "required"
     assert body["temperature"] == 0.7
     assert body["reasoning_effort"] == "medium"
+
+    # When exact tool is also known, HTTP body sets tool_choice to that specific function
+    model._router.predict.return_value = SimpleNamespace(
+        kind="hint", decision="web_search_agent", confident_non_call=False,
+        confident_call=True, confident_tool="web_search_agent",
+        stage="accepted", prompt_tokens=10, output_tokens=3, completion="",
+    )
+    model.generate(MESSAGES, TOOLS, "auto")
+    assert json.loads(requests[1].content)["tool_choice"] == {
+        "type": "function", "function": {"name": "web_search_agent"},
+    }
 
     bad_model = make_model(
         fallback_llm_enabled=True,

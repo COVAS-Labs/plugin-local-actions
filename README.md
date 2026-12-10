@@ -17,8 +17,8 @@ Qwen3.5-0.8B model without any adapter and are disabled by default:
 
 | Category | Setting | Default | Behavior when enabled locally |
 | --- | --- | --- | --- |
-| Simple tool calls | `local_simple_tool_calls` | `true` (recommended) | Runs the V4 Typed-DSL routing adapter on closed/simple actions. |
-| Complex tool calls | `local_complex_tool_calls` | `false` (not recommended) | Allows open-argument actions (text messages, route plotting, web search, memory retrieval) and falls back to the unadapted base model with a compressed tool prompt when V4 abstains or hints. |
+| Simple tool calls | `local_simple_tool_calls` | `true` (recommended) | Runs the V4 Typed-DSL routing adapter on tools without free-form string arguments (including integers and other high-cardinality non-string values when confident). |
+| Complex tool calls | `local_complex_tool_calls` | `false` (not recommended) | Allows tools with free-form string arguments (text messages, route plotting, web search, memory retrieval) and falls back to the unadapted base model with a compressed tool prompt when V4 abstains or hints. |
 | Action responses | `local_action_responses` | `true` (recommended) | Uses the trained spoken-response adapter for matched local tool completions (and compressed unadapted generation if no fallback LLM is configured for multi-tool/unmatched results). Follow-ups to fallback-initiated tool calls always route back to the fallback LLM when configured. |
 | Chat responses | `local_chat_responses` | `false` (not recommended) | Answers non-action conversation or queries with a compressed prompt on the base model without any adapter. |
 | Event reactions | `local_event_reactions` | `false` (not recommended) | Reacts to in-game/external/quest events (no fresh user utterance) with a compressed prompt on the base model without any adapter. |
@@ -28,7 +28,10 @@ When a category is disabled locally:
 
 - If a **Fallback LLM** is enabled and configured, the request passes through
   transparently to COVAS:NEXT's `OpenAILLMModel` with the original `messages`, `tools`,
-  and `tool_choice`.
+  and `tool_choice`. When falling back on a tool call, if the router is certain the
+  request is a tool call it sets `tool_choice="required"`, or
+  `tool_choice={"type": "function", "function": {"name": ...}}` when the exact tool is
+  also known with confidence.
 - If no fallback LLM is configured, the call errors with
   `Request dismissed, fallback LLM not configured`.
 

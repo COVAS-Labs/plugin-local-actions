@@ -96,6 +96,49 @@ def test_decoupled_gate(runtime):
     assert gate.reject(decision, "Look it up") is None
 
 
+def test_gate_tracks_call_and_tool_name_certainty(runtime):
+    offered = runtime.codec.schemas([
+        offer("web_search_agent", {"query": {"type": "string"}}),
+        offer("fireWeapons", {"duration": {"type": "number"}, "repetitions": {"type": "integer"}}),
+    ])
+
+    def run(pieces, logprobs):
+        gate = runtime.head.GateV3(offered)
+        samples = []
+        aborted = None
+        for piece, lp in zip(pieces, logprobs, strict=True):
+            samples.append(SimpleNamespace(raw_logprob=lp))
+            if aborted := gate.abort_checker(piece, samples):
+                break
+        return gate, aborted
+
+    # Certain call, uncertain which tool (aborted mid-name)
+    gate, aborted = run((b"CALL", b" web_search", b"_agent"), (-0.02, -0.5, -0.01))
+    assert aborted == "low_confidence"
+    assert gate.call_confidence >= 0.82
+    assert gate.name_confidence < 0.82
+    assert gate.resolved_tool_name(completed=False) is None
+
+    # Certain call and certain tool, uncertain numeric argument -> exact tool known
+    gate, aborted = run((b"CALL", b" fireWeapons", b" duration=", b"2.5"), (-0.01, -0.02, -0.01, -0.8))
+    assert aborted is None
+    assert gate.call_confidence >= 0.82 and gate.name_confidence >= 0.82
+    assert gate.resolved_tool_name(completed=True) == "fireWeapons"
+    assert gate.reject({"name": "fireWeapons", "arguments": {"duration": 2.5}}, "fire") == "low_open_confidence"
+
+    # Uncertain even at token 0
+    gate, aborted = run((b"CALL", b" fireWeapons"), (-0.5, -0.01))
+    assert aborted == "low_confidence"
+    assert gate.call_confidence < 0.82
+    assert gate.resolved_tool_name(completed=False) is None
+
+    # Token-0 FALLBACK is never a confident call
+    gate, aborted = run((b"FALLBACK",), (-0.01,))
+    assert aborted == "token0_fallback"
+    assert gate.call_confidence == 0.0
+    assert gate.resolved_tool_name(completed=False) is None
+
+
 def test_neighbor_threshold_protects_shortlist_and_prompt(runtime):
     retrieval = runtime.retrieval
 

@@ -203,12 +203,35 @@ class GateV3:
         self.max_open_tokens = max_open_tokens
         self.require_verbatim = require_verbatim
         self.sum_closed_sem0_logprob = 0.0
+        self.call_logprob: float | None = None
+        self.name_logprob = 0.0
         self.open_token_counts = Counter()
         self._open_sums = Counter()
 
     @property
     def confidence(self):
         return math.exp(min(0.0, self.sum_closed_sem0_logprob))
+
+    @property
+    def call_confidence(self) -> float:
+        if self.call_logprob is None:
+            return 0.0
+        return math.exp(min(0.0, self.call_logprob))
+
+    @property
+    def name_confidence(self) -> float:
+        if self.call_logprob is None:
+            return 0.0
+        return math.exp(min(0.0, self.name_logprob))
+
+    def resolved_tool_name(self, *, completed: bool = False) -> str | None:
+        if self.call_logprob is None:
+            return None
+        if self.tracker.state in {"key", "value"} or (completed and self.tracker.state == "name"):
+            name = self.tracker.name.decode("utf-8", "ignore")
+            if name in self.tracker.offered:
+                return name
+        return None
 
     @property
     def open_mean_logprob(self):
@@ -220,6 +243,10 @@ class GateV3:
             return "token0_fallback"
         lp = samples[-1].raw_logprob
         roles = self.tracker.feed(piece)
+        if first and self.tracker.prefix.startswith(b"C"):
+            self.call_logprob = lp
+        if first or "name" in roles:
+            self.name_logprob += lp
         if first or roles & {"name", "closed_value"}:
             self.sum_closed_sem0_logprob += lp
         for field in self.tracker.open_fields:
