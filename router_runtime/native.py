@@ -123,6 +123,19 @@ class NativeBridge:
         self.has_response_adapter = response_adapter_path is not None
         ptr = C.c_void_p
         try:
+            self._has_sampler = False
+            if all(hasattr(self.lib, name) for name in (
+                "router_feedback_sampler_open", "router_feedback_sample", "router_feedback_sampler_close",
+            )):
+                self.lib.router_feedback_sampler_open.argtypes = [
+                    ptr, C.c_int, C.c_float, C.c_float, C.c_float, C.c_float, C.c_int, C.c_uint32
+                ]
+                self.lib.router_feedback_sampler_open.restype = ptr
+                self.lib.router_feedback_sample.argtypes = [ptr, ptr]
+                self.lib.router_feedback_sample.restype = C.c_int
+                self.lib.router_feedback_sampler_close.argtypes = [ptr]
+                self.lib.router_feedback_sampler_close.restype = None
+                self._has_sampler = True
             if self.has_adapter:
                 self.lib.router_load_adapter.argtypes = [ptr, C.c_char_p]
                 self.lib.router_load_adapter.restype = C.c_bool
@@ -137,14 +150,8 @@ class NativeBridge:
                     self.lib.router_load_response_adapter.restype = C.c_bool
                     self.lib.router_use_response_adapter.argtypes = [ptr]
                     self.lib.router_use_response_adapter.restype = C.c_bool
-                    self.lib.router_feedback_sampler_open.argtypes = [
-                        ptr, C.c_int, C.c_float, C.c_float, C.c_float, C.c_float, C.c_int, C.c_uint32
-                    ]
-                    self.lib.router_feedback_sampler_open.restype = ptr
-                    self.lib.router_feedback_sample.argtypes = [ptr, ptr]
-                    self.lib.router_feedback_sample.restype = C.c_int
-                    self.lib.router_feedback_sampler_close.argtypes = [ptr]
-                    self.lib.router_feedback_sampler_close.restype = None
+                    if not self._has_sampler:
+                        raise AttributeError("Missing feedback sampler symbols")
                 except AttributeError as exc:
                     raise RuntimeError("The response adapter requires an updated native bridge") from exc
                 path = Path(response_adapter_path).resolve()
@@ -243,6 +250,60 @@ class NativeBridge:
                 self.lib.router_feedback_sampler_close(sampler)
             finally:
                 if not self.lib.router_use_adapter(self.ctx, True):
+                    self.close()
+                    raise RuntimeError("Could not restore the routing adapter")
+
+    def complete(
+        self,
+        prompt,
+        limit=256,
+        *,
+        top_k=40,
+        top_p=0.9,
+        min_p=0.06,
+        temperature=0.6,
+        repeat_penalty=1.08,
+        repeat_last_n=64,
+        seed=0,
+    ) -> tuple[str, int, int]:
+        """Generate a completion on the base model without any LoRA adapter."""
+        if not self.ctx:
+            raise RuntimeError("The native router is closed")
+        tokens = self.tokens(prompt)
+        prompt_tokens = len(tokens)
+        budget = min(limit, self.n_ctx - prompt_tokens)
+        if budget < 1:
+            raise ValueError("No context space for local completion")
+        sampler = self.lib.router_feedback_sampler_open(
+            self.ctx, int(top_k), float(top_p), float(min_p), float(temperature),
+            float(repeat_penalty), int(repeat_last_n), int(seed),
+        )
+        if not sampler:
+            raise RuntimeError("Could not initialize the local completion sampler")
+        try:
+            if self.has_adapter:
+                if not self.lib.router_use_adapter(self.ctx, False):
+                    raise RuntimeError("Could not detach the routing adapter")
+            else:
+                self.lib.router_clear(self.ctx)
+            self.position = 0
+            self.decode(tokens, output=1)
+            pieces = []
+            for _ in range(budget):
+                token = self.lib.router_feedback_sample(self.ctx, sampler)
+                if token < 0:
+                    raise RuntimeError("No next token for local completion")
+                if self.lib.router_eog(self.ctx, token):
+                    break
+                pieces.append(self.piece(token))
+                self.decode(np.array([token], np.int32), output=1)
+            return b"".join(pieces).decode("utf-8", "replace"), prompt_tokens, len(pieces)
+        finally:
+            self.position = 0
+            try:
+                self.lib.router_feedback_sampler_close(sampler)
+            finally:
+                if self.has_adapter and not self.lib.router_use_adapter(self.ctx, True):
                     self.close()
                     raise RuntimeError("Could not restore the routing adapter")
 

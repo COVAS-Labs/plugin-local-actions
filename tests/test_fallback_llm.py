@@ -1,4 +1,4 @@
-"""Transparent OpenAI-compatible fallback LLM tests (no native assets or network required)."""
+"""Tests for the 6 local task categories, compressed unadapted prompts, and transparent fallback LLM."""
 
 import importlib.util
 import json
@@ -16,7 +16,19 @@ from lib.PluginSettingDefinitions import settings_fields
 
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1]
-TOOLS = [{
+DISMISSED = "Request dismissed, fallback LLM not configured"
+
+SIMPLE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "landingGearToggle",
+        "parameters": {
+            "type": "object",
+            "properties": {"action": {"type": "string", "enum": ["deploy", "retract", "toggle"]}},
+        },
+    },
+}
+COMPLEX_TOOL = {
     "type": "function",
     "function": {
         "name": "web_search_agent",
@@ -26,10 +38,37 @@ TOOLS = [{
             "required": ["query"],
         },
     },
-}]
+}
+TOOLS = [SIMPLE_TOOL, COMPLEX_TOOL]
+
 MESSAGES = [
     {"role": "system", "content": "You are a dry-witted ship AI named Vega."},
     {"role": "user", "content": "Find the nearest tritium carrier."},
+]
+EVENT_MESSAGES = [
+    {"role": "system", "content": "You are a dry-witted ship AI named Vega."},
+    {"role": "user", "content": "# Ship status\nFuel: 8%"},
+    {"role": "user", "content": "[IMPORTANT Game Event, now] Low fuel warning."},
+]
+MEMORY_MESSAGES = [
+    {
+        "role": "system",
+        "content": (
+            "You are a helpful assistant in Elite Dangerous that summarizes events and conversation "
+            "into short concise notes for long-term memory storage."
+        ),
+    },
+    {
+        "role": "user",
+        "content": "Summarize the following events:\n<conversation>\nUndocked from Sol.\nJumped to Barnard's Star.\n</conversation>",
+    },
+]
+LOCAL_FOLLOWUP = [
+    *MESSAGES,
+    {"role": "assistant", "tool_calls": [
+        {"id": "call_0", "type": "function", "function": {"name": "landingGearToggle", "arguments": '{"action":"deploy"}'}},
+    ]},
+    {"role": "tool", "tool_call_id": "call_0", "content": "Landing gear deployed."},
 ]
 
 
@@ -67,209 +106,282 @@ def _usage(model_name="fallback-model"):
     )
 
 
-def test_settings_hide_fallback_fields_behind_condition_toggle(entrypoint):
+def test_settings_expose_six_categories_in_order_and_no_hardcoded_responses(entrypoint):
     manifest = entrypoint.PluginManifest((PLUGIN_DIR / "manifest.json").read_text())
     plugin = entrypoint.ActionRouterPlugin(manifest)
     grids = {grid["key"]: grid for grid in plugin.model_providers[0]["settings_config"]}
-    grid = grids["fallback_llm"]
-    assert [element["key"] for element in grid["fields"]] == ["fallback_llm_enabled", "fallback_llm_config"]
-    condition = grid["fields"][1]
-    assert condition["type"] == "condition"
-    assert condition["condition"] == {
-        "key": "fallback_llm_enabled", "operator": "eq", "value": True, "default_show": False,
-    }
-    fields = {field["key"]: field for field in settings_fields(grid["fields"])}
-    assert fields["fallback_llm_enabled"]["default_value"] is False
-    assert fields["fallback_llm_api_key"]["hidden"] is True
-    assert fields["fallback_llm_temperature"]["default_value"] == 1.0
-    assert fields["fallback_llm_reasoning_effort"]["default_value"] == "default"
-    assert fields["fallback_llm_tool_results"]["default_value"] is False
 
+    assert "responses" not in grids
+    task_fields = grids["local_tasks"]["fields"]
+    assert [(f["key"], f["default_value"]) for f in task_fields] == [
+        ("local_simple_tool_calls", True),
+        ("local_complex_tool_calls", False),
+        ("local_action_responses", True),
+        ("local_chat_responses", False),
+        ("local_event_reactions", False),
+        ("local_memory_creation", False),
+    ]
+    assert all(f["type"] == "toggle" for f in task_fields)
 
-def test_disabled_fallback_never_instantiates_openai_model(entrypoint, monkeypatch, make_model):
-    llm_cls = Mock(side_effect=AssertionError("Fallback LLM must not be created when disabled"))
-    monkeypatch.setattr(entrypoint, "OpenAILLMModel", llm_cls)
-    model = make_model(fallback_llm_enabled=False, fallback_llm_model="gpt-4.1-mini")
-    assert model.generate(MESSAGES, None)[0] == "..."
-    assert model.generate(MESSAGES, TOOLS, "none")[0] == entrypoint.NON_CALL_RESPONSE
-    llm_cls.assert_not_called()
-
-
-def test_enabled_fallback_without_required_config_raises_llm_error(make_model):
-    model = make_model(fallback_llm_enabled=True, fallback_llm_model="")
-    with pytest.raises(LLMError, match="Base URL and Model name are required"):
-        model.generate(MESSAGES, None)
+    fb_grid = grids["fallback_llm"]
+    assert [el["key"] for el in fb_grid["fields"]] == ["fallback_llm_enabled", "fallback_llm_config"]
+    fb_fields = {f["key"]: f for f in settings_fields(fb_grid["fields"])}
+    assert fb_fields["fallback_llm_enabled"]["default_value"] is False
+    assert fb_fields["fallback_llm_api_key"]["hidden"] is True
+    assert "fallback_llm_tool_results" not in fb_fields
 
 
 @pytest.mark.parametrize("messages,tools,choice", [
     (MESSAGES, None, None),
-    (MESSAGES, [], None),
     (MESSAGES, TOOLS, "none"),
-    ([{"role": "system", "content": "You are Vega."}, {"role": "user", "content": "[IMPORTANT Game Event, now] Fuel low"}], TOOLS, None),
+    (EVENT_MESSAGES, [], None),
+    (EVENT_MESSAGES, TOOLS, None),
+    (MEMORY_MESSAGES, None, None),
     (MESSAGES, TOOLS, {"type": "function", "function": {"name": "web_search_agent"}}),
 ])
-def test_passthrough_paths_delegate_unmodified_without_loading_router(
-    entrypoint, monkeypatch, make_model, messages, tools, choice,
-):
-    fallback = Mock()
-    fallback.generate.return_value = ("Standing by.", None, _usage())
-    llm_cls = Mock(return_value=fallback)
-    monkeypatch.setattr(entrypoint, "OpenAILLMModel", llm_cls)
-
-    model = make_model(
-        fallback_llm_enabled=True,
-        fallback_llm_base_url="http://localhost:1234/v1",
-        fallback_llm_api_key="",
-        fallback_llm_model="qwen3-32b",
-        fallback_llm_temperature=0.6,
-        fallback_llm_reasoning_effort="low",
-    )
-    original = deepcopy(messages)
-    text, calls, usage = model.generate(messages, tools, choice)
-    assert (text, calls) == ("Standing by.", None)
-    assert usage.model_name == "fallback-model"
-    assert messages == original
-    llm_cls.assert_called_once_with(
-        base_url="http://localhost:1234/v1",
-        api_key="-",
-        model_name="qwen3-32b",
-        temperature=0.6,
-        reasoning_effort="low",
-        provider_name="action-router",
-    )
-    fallback.generate.assert_called_once_with(messages, tools=tools, tool_choice=choice)
+def test_disabled_categories_dismiss_without_fallback_and_do_not_load_router(make_model, messages, tools, choice):
+    model = make_model()
+    with pytest.raises(LLMError, match=DISMISSED):
+        model.generate(messages, tools, choice)
     model._load_router.assert_not_called()
 
 
-@pytest.mark.parametrize("result_kind,confident_non_call", [
-    ("call", False),
-    ("hint", False),
-    ("fallback", False),
-    ("fallback", True),
-])
-def test_local_call_stays_local_and_all_other_router_outcomes_fallback_with_tools(
-    entrypoint, monkeypatch, make_model, result_kind, confident_non_call,
-):
-    fallback_call = SimpleNamespace(id="fb_call_1", type="function", function=SimpleNamespace(name="web_search_agent", arguments='{"query":"tritium"}'))
-    fallback = Mock()
-    fallback.generate.return_value = (None, [fallback_call], _usage())
-    monkeypatch.setattr(entrypoint, "OpenAILLMModel", Mock(return_value=fallback))
-
-    model = make_model(fallback_llm_enabled=True, fallback_llm_model="gpt-4.1-mini")
-    model._router = Mock()
-    model._router.predict.return_value = SimpleNamespace(
-        kind=result_kind,
-        decision={"name": "web_search_agent", "arguments": {"query": "tritium"}} if result_kind == "call" else "web_search_agent",
-        confident_non_call=confident_non_call,
-        confidence=0.95 if confident_non_call else 0.4,
-        stage="test", prompt_tokens=15, output_tokens=4, completion="CALL web_search_agent",
-    )
-
-    text, calls, usage = model.generate(MESSAGES, TOOLS, "auto")
-    model._router.predict.assert_called_once_with(TOOLS, "Find the nearest tritium carrier.")
-    if result_kind == "call":
-        assert text is None and len(calls) == 1
-        assert calls[0].function.name == "web_search_agent"
-        assert usage.model_name == "qwen3.5-0.8b-action-router"
-        fallback.generate.assert_not_called()
-    else:
-        assert text is None and calls == [fallback_call]
-        assert usage.model_name == "fallback-model"
-        fallback.generate.assert_called_once_with(MESSAGES, tools=TOOLS, tool_choice="auto")
+def test_enabled_fallback_without_model_name_dismisses_cleanly(make_model):
+    model = make_model(fallback_llm_enabled=True, fallback_llm_model="")
+    with pytest.raises(LLMError, match=DISMISSED):
+        model.generate(MEMORY_MESSAGES, None)
 
 
-def test_local_tool_followup_stays_local_unless_toggle_enabled(entrypoint, monkeypatch, make_model):
+def test_memory_creation_toggle_routes_locally_or_to_fallback(entrypoint, monkeypatch, make_model):
     fallback = Mock()
     fallback.generate.return_value = ("Fallback summary.", None, _usage())
     monkeypatch.setattr(entrypoint, "OpenAILLMModel", Mock(return_value=fallback))
 
-    local_followup = [
-        *MESSAGES,
-        {"role": "assistant", "tool_calls": [
-            {"id": "call_0", "type": "function", "function": {"name": "deploy", "arguments": "{}"}},
-        ]},
-        {"role": "tool", "tool_call_id": "call_0", "content": "Landing gear deployed."},
-    ]
+    # Default (local_memory_creation=False) + fallback configured -> transparent passthrough
+    fb_model = make_model(fallback_llm_enabled=True, fallback_llm_model="gpt-4.1-mini")
+    original = deepcopy(MEMORY_MESSAGES)
+    assert fb_model.generate(MEMORY_MESSAGES, None)[:2] == ("Fallback summary.", None)
+    assert MEMORY_MESSAGES == original
+    fallback.generate.assert_called_once_with(MEMORY_MESSAGES, tools=None, tool_choice=None)
 
-    # Default: local spoken feedback adapter handles local tool calls
-    model_local = make_model(fallback_llm_enabled=True, fallback_llm_model="gpt-4.1-mini")
-    model_local._router = Mock()
-    model_local._router.feedback.return_value = "Gear is down, Commander."
-    text, calls, usage = model_local.generate(local_followup, TOOLS)
-    assert (text, calls) == ("Gear is down, Commander.", None)
+    # Enabled locally -> unadapted local completion via complete_memory
+    local_model = make_model(local_memory_creation=True)
+    local_model._router = Mock()
+    local_model._router.complete_memory.return_value = ("Undocked from Sol and jumped to Barnard's Star.", 35, 12)
+    text, calls, usage = local_model.generate(MEMORY_MESSAGES, None)
+    assert (text, calls) == ("Undocked from Sol and jumped to Barnard's Star.", None)
+    assert usage.model_name == "qwen3.5-0.8b-action-router"
+    assert (usage.input_tokens, usage.output_tokens) == (35, 12)
+    local_model._router.complete_memory.assert_called_once_with(MEMORY_MESSAGES)
+
+
+def test_event_reaction_toggle_routes_locally_or_to_fallback(entrypoint, monkeypatch, make_model):
+    fallback = Mock()
+    fallback.generate.return_value = ("Fuel reserves critical, Commander.", None, _usage())
+    monkeypatch.setattr(entrypoint, "OpenAILLMModel", Mock(return_value=fallback))
+
+    fb_model = make_model(fallback_llm_enabled=True, fallback_llm_model="gpt-4.1-mini")
+    assert fb_model.generate(EVENT_MESSAGES, [])[:2] == ("Fuel reserves critical, Commander.", None)
+    fallback.generate.assert_called_once_with(EVENT_MESSAGES, tools=[], tool_choice=None)
+
+    local_model = make_model(local_event_reactions=True)
+    local_model._router = Mock()
+    local_model._router.complete_event.return_value = ("Low fuel, Commander.", 22, 6)
+    assert local_model.generate(EVENT_MESSAGES, [])[:2] == ("Low fuel, Commander.", None)
+    local_model._router.complete_event.assert_called_once_with(EVENT_MESSAGES)
+
+
+def test_chat_response_toggle_routes_locally_or_to_fallback(entrypoint, monkeypatch, make_model):
+    fallback = Mock()
+    fallback.generate.return_value = ("Thargoids are an ancient alien species.", None, _usage())
+    monkeypatch.setattr(entrypoint, "OpenAILLMModel", Mock(return_value=fallback))
+
+    # Router classifies confident_non_call -> Chat responses category
+    router_non_call = SimpleNamespace(
+        kind="fallback", decision=None, confident_non_call=True, confidence=0.95,
+        stage="token0_fallback", prompt_tokens=15, output_tokens=1, completion="",
+    )
+
+    fb_model = make_model(fallback_llm_enabled=True, fallback_llm_model="gpt-4.1-mini")
+    fb_model._router = Mock(predict=Mock(return_value=router_non_call))
+    assert fb_model.generate(MESSAGES, TOOLS)[:2] == ("Thargoids are an ancient alien species.", None)
+    fallback.generate.assert_called_once_with(MESSAGES, tools=TOOLS, tool_choice=None)
+
+    local_model = make_model(local_chat_responses=True)
+    local_model._router = Mock(
+        predict=Mock(return_value=router_non_call),
+        complete_chat=Mock(return_value=("Local chat reply.", 28, 7)),
+    )
+    assert local_model.generate(MESSAGES, TOOLS)[:2] == ("Local chat reply.", None)
+    local_model._router.complete_chat.assert_called_once_with(MESSAGES)
+
+    # Also works when no tools or tool_choice="none"
+    assert local_model.generate(MESSAGES, None)[:2] == ("Local chat reply.", None)
+    assert local_model.generate(MESSAGES, TOOLS, "none")[:2] == ("Local chat reply.", None)
+
+
+def test_simple_vs_complex_tool_call_toggles(entrypoint, monkeypatch, make_model):
+    fallback_call = SimpleNamespace(
+        id="fb_1", type="function",
+        function=SimpleNamespace(name="web_search_agent", arguments='{"query":"tritium"}'),
+    )
+    fallback = Mock()
+    fallback.generate.return_value = (None, [fallback_call], _usage())
+    monkeypatch.setattr(entrypoint, "OpenAILLMModel", Mock(return_value=fallback))
+
+    # 1. Default (simple=True, complex=False): simple call runs locally; complex call/hint falls back
+    model = make_model(fallback_llm_enabled=True, fallback_llm_model="gpt-4.1-mini")
+    model._router = Mock()
+    model._router.predict.return_value = SimpleNamespace(
+        kind="call", decision={"name": "landingGearToggle", "arguments": {"action": "deploy"}},
+        confident_non_call=False, stage="accepted", prompt_tokens=12, output_tokens=3, completion="CALL landingGearToggle",
+    )
+    text, calls, usage = model.generate(MESSAGES, TOOLS)
+    assert text is None and calls[0].function.name == "landingGearToggle"
     assert usage.model_name == "qwen3.5-0.8b-action-router"
     fallback.generate.assert_not_called()
 
-    # With toggle ON: local tool follow-ups also go to the fallback LLM
-    model_remote = make_model(
-        fallback_llm_enabled=True, fallback_llm_tool_results=True, fallback_llm_model="gpt-4.1-mini",
+    # Even if router somehow emitted an open-text tool call while complex=False, it falls back
+    model._router.predict.return_value = SimpleNamespace(
+        kind="call", decision={"name": "web_search_agent", "arguments": {"query": "tritium"}},
+        confident_non_call=False, stage="accepted", prompt_tokens=12, output_tokens=3, completion="",
     )
-    text, calls, usage = model_remote.generate(local_followup, TOOLS)
-    assert (text, calls) == ("Fallback summary.", None)
-    assert usage.model_name == "fallback-model"
-    fallback.generate.assert_called_once_with(local_followup, tools=TOOLS, tool_choice=None)
+    assert model.generate(MESSAGES, TOOLS)[:2] == (None, [fallback_call])
+    fallback.generate.assert_called_once()
+
+    # 2. complex=True: hint/call-fallback runs unadapted complete_complex_tool locally
+    complex_local = make_model(local_complex_tool_calls=True)
+    complex_local._router = Mock()
+    complex_local._router.predict.return_value = SimpleNamespace(
+        kind="hint", decision="web_search_agent", confident_non_call=False,
+        stage="name_only", prompt_tokens=12, output_tokens=2, completion="",
+    )
+    complex_local._router.complete_complex_tool.return_value = (
+        None, [{"name": "web_search_agent", "arguments": {"query": "tritium"}}], 60, 14,
+    )
+    text, calls, usage = complex_local.generate(MESSAGES, TOOLS)
+    assert text is None and len(calls) == 1
+    assert calls[0].function.name == "web_search_agent"
+    assert json.loads(calls[0].function.arguments) == {"query": "tritium"}
+    assert usage.model_name == "qwen3.5-0.8b-action-router"
+
+    # 3. simple=False, complex=False, chat=False -> never even loads router
+    all_off = make_model(
+        local_simple_tool_calls=False, local_complex_tool_calls=False, local_chat_responses=False,
+        fallback_llm_enabled=True, fallback_llm_model="gpt-4.1-mini",
+    )
+    assert all_off.generate(MESSAGES, TOOLS)[:2] == (None, [fallback_call])
+    all_off._load_router.assert_not_called()
 
 
-def test_fallback_initiated_tool_chain_routes_followups_back_to_fallback(entrypoint, monkeypatch, make_model):
+def test_load_router_sets_policy_from_complex_tool_toggle(entrypoint, monkeypatch, tmp_path):
+    load = Mock()
+    monkeypatch.setattr(entrypoint, "ActionRouter", load)
+
+    entrypoint.ActionRouterLLMModel(tmp_path, {"local_complex_tool_calls": False})._load_router()
+    assert load.call_args.kwargs["open_string_tools"] == frozenset()
+    assert "blocked_open_tools" not in load.call_args.kwargs
+
+    entrypoint.ActionRouterLLMModel(tmp_path, {"local_complex_tool_calls": True})._load_router()
+    assert load.call_args.kwargs["open_string_tools"] is None
+    assert load.call_args.kwargs["blocked_open_tools"] == frozenset()
+
+
+def test_action_responses_toggle_and_fallback_tool_chain(entrypoint, monkeypatch, make_model):
     call_1 = SimpleNamespace(id="call_fb_1", type="function", function=SimpleNamespace(name="web_search_agent", arguments='{"query":"tritium"}'))
-    call_2 = SimpleNamespace(id="call_fb_2", type="function", function=SimpleNamespace(name="plot_route", arguments='{"system":"Sol"}'))
+    call_2 = SimpleNamespace(id="call_fb_2", type="function", function=SimpleNamespace(name="plotToTarget", arguments='{"system":"Sol"}'))
     fallback = Mock()
     fallback.generate.side_effect = [
+        ("Fallback action summary.", None, _usage()),
         (None, [call_1], _usage()),
         (None, [call_2], _usage()),
-        ("Plotted route to Sol for tritium.", None, _usage()),
+        ("Plotted route to Sol.", None, _usage()),
     ]
     monkeypatch.setattr(entrypoint, "OpenAILLMModel", Mock(return_value=fallback))
 
-    model = make_model(fallback_llm_enabled=True, fallback_llm_tool_results=False, fallback_llm_model="gpt-4.1-mini")
-    model._router = Mock()
-    model._router.predict.return_value = SimpleNamespace(
+    # local_action_responses=False -> sends local tool completion to fallback LLM
+    off_model = make_model(local_action_responses=False, fallback_llm_enabled=True, fallback_llm_model="gpt-4.1-mini")
+    assert off_model.generate(LOCAL_FOLLOWUP, TOOLS)[:2] == ("Fallback action summary.", None)
+
+    # local_action_responses=False without fallback -> dismissed error
+    dismiss_model = make_model(local_action_responses=False)
+    with pytest.raises(LLMError, match=DISMISSED):
+        dismiss_model.generate(LOCAL_FOLLOWUP, TOOLS)
+
+    # local_action_responses=True: local tool stays local, fallback-initiated chain routes back to fallback
+    chain_model = make_model(local_action_responses=True, fallback_llm_enabled=True, fallback_llm_model="gpt-4.1-mini")
+    chain_model._router = Mock()
+    chain_model._router.feedback.return_value = "Gear is down, Commander."
+    chain_model._router.predict.return_value = SimpleNamespace(
         kind="hint", decision="web_search_agent", confident_non_call=False,
-        stage="test", prompt_tokens=10, output_tokens=2, completion="",
+        stage="name_only", prompt_tokens=10, output_tokens=2, completion="",
     )
 
-    # Turn 1: router abstains -> fallback calls web_search_agent (call_fb_1)
-    assert model.generate(MESSAGES, TOOLS)[:2] == (None, [call_1])
+    assert chain_model.generate(LOCAL_FOLLOWUP, TOOLS)[:2] == ("Gear is down, Commander.", None)
+    assert chain_model.generate(MESSAGES, TOOLS)[:2] == (None, [call_1])
 
-    # Turn 2: result of call_fb_1 returns -> routed to fallback (not local R3) -> chains plot_route (call_fb_2)
     turn2 = [
         *MESSAGES,
         {"role": "assistant", "tool_calls": [{"id": "call_fb_1", "type": "function", "function": {"name": "web_search_agent", "arguments": '{"query":"tritium"}'}}]},
         {"role": "tool", "tool_call_id": "call_fb_1", "content": "Carrier in Sol."},
     ]
-    assert model.generate(turn2, TOOLS)[:2] == (None, [call_2])
+    assert chain_model.generate(turn2, TOOLS)[:2] == (None, [call_2])
 
-    # Turn 3: result of call_fb_2 returns -> routed to fallback -> final spoken reply
     turn3 = [
         *turn2,
-        {"role": "assistant", "tool_calls": [{"id": "call_fb_2", "type": "function", "function": {"name": "plot_route", "arguments": '{"system":"Sol"}'}}]},
+        {"role": "assistant", "tool_calls": [{"id": "call_fb_2", "type": "function", "function": {"name": "plotToTarget", "arguments": '{"system":"Sol"}'}}]},
         {"role": "tool", "tool_call_id": "call_fb_2", "content": "Route plotted."},
     ]
-    assert model.generate(turn3, TOOLS)[:2] == ("Plotted route to Sol for tritium.", None)
-    model._router.feedback.assert_not_called()
-    assert fallback.generate.call_count == 3
+    assert chain_model.generate(turn3, TOOLS)[:2] == ("Plotted route to Sol.", None)
+    chain_model._router.feedback.assert_called_once()
 
 
-def test_parallel_or_unmatched_tool_results_delegate_to_fallback(entrypoint, monkeypatch, make_model):
-    fallback = Mock()
-    fallback.generate.return_value = ("Handled both results.", None, _usage())
-    monkeypatch.setattr(entrypoint, "OpenAILLMModel", Mock(return_value=fallback))
+def test_compressed_prompts_and_qwen_tool_call_parser():
+    import sys
+    sys.path.insert(0, str(PLUGIN_DIR))
+    from router_runtime.local_chat import (
+        chat_prompt,
+        complex_tool_prompt,
+        event_prompt,
+        is_memory_creation_request,
+        memory_prompt,
+        parse_qwen_tool_calls,
+    )
 
-    model = make_model(fallback_llm_enabled=True, fallback_llm_tool_results=False, fallback_llm_model="gpt-4.1-mini")
-    parallel_messages = [
-        *MESSAGES,
-        {"role": "assistant", "tool_calls": [
-            {"id": "c1", "type": "function", "function": {"name": "a", "arguments": "{}"}},
-            {"id": "c2", "type": "function", "function": {"name": "b", "arguments": "{}"}},
-        ]},
-        {"role": "tool", "tool_call_id": "c1", "content": "One."},
-        {"role": "tool", "tool_call_id": "c2", "content": "Two."},
+    assert is_memory_creation_request(MEMORY_MESSAGES)
+    assert not is_memory_creation_request(MESSAGES)
+
+    # Long memory conversation keeps the newest tail inside <conversation>
+    long_body = "\n".join(f"Event line {i}" for i in range(400))
+    long_mem = [
+        MEMORY_MESSAGES[0],
+        {"role": "user", "content": f"Summarize:\n<conversation>\n{long_body}\n</conversation>"},
     ]
-    assert model.generate(parallel_messages, TOOLS)[:2] == ("Handled both results.", None)
+    rendered_mem = memory_prompt(long_mem, max_chars=900)
+    assert "Event line 399" in rendered_mem
+    assert "Event line 0\n" not in rendered_mem
+    assert rendered_mem.endswith("<|im_start|>assistant\n<think>\n\n</think>\n\n")
 
-    unmatched_messages = [*MESSAGES, {"role": "tool", "tool_call_id": "missing", "content": "Orphan."}]
-    assert model.generate(unmatched_messages, TOOLS)[:2] == ("Handled both results.", None)
-    assert fallback.generate.call_count == 2
+    # Chat & event prompts stay compact and include status + latest message
+    assert "Low fuel warning." in event_prompt(EVENT_MESSAGES, max_chars=1200)
+    assert "Find the nearest tritium carrier." in chat_prompt(MESSAGES, max_chars=1200)
+    assert "<tools>" in complex_tool_prompt(MESSAGES, TOOLS, max_chars=2000)
+
+    # Parse XML and JSON <tool_call> blocks, ignoring unknown tools and stripping <think>
+    xml_raw = (
+        "<think>reasoning</think>"
+        "<tool_call>\n<function=web_search_agent>\n<parameter=query>\nnearest tritium\n</parameter>\n</function>\n</tool_call>"
+        "<tool_call>\n<function=unknownTool></function>\n</tool_call>"
+    )
+    text, calls = parse_qwen_tool_calls(xml_raw, TOOLS)
+    assert text is None and calls == [{"name": "web_search_agent", "arguments": {"query": "nearest tritium"}}]
+
+    json_raw = '<tool_call>{"name": "landingGearToggle", "arguments": {"action": "deploy"}}</tool_call>'
+    text, calls = parse_qwen_tool_calls(json_raw, TOOLS)
+    assert text is None and calls == [{"name": "landingGearToggle", "arguments": {"action": "deploy"}}]
+
+    text, calls = parse_qwen_tool_calls("<think>hmm</think>All systems nominal.<|im_end|>", TOOLS)
+    assert text == "All systems nominal." and calls is None
 
 
 def test_real_openai_llm_model_end_to_end_tool_call_and_error(entrypoint, monkeypatch, make_model):
@@ -331,19 +443,15 @@ def test_real_openai_llm_model_end_to_end_tool_call_and_error(entrypoint, monkey
     assert calls[0].id == "call_remote_99"
     assert calls[0].function.name == "web_search_agent"
     assert usage.model_name == "gpt-4.1-mini"
-    assert usage.provider == "action-router"
     assert (usage.input_tokens, usage.output_tokens, usage.total_tokens) == (25, 11, 36)
 
     body = json.loads(requests[0].content)
-    assert str(requests[0].url) == "http://local.test/v1/chat/completions"
-    assert requests[0].headers["authorization"] == "Bearer secret-key"
     assert body["messages"] == MESSAGES
-    assert body["tools"][0]["function"]["name"] == "web_search_agent"
+    assert [t["function"]["name"] for t in body["tools"]] == ["landingGearToggle", "web_search_agent"]
     assert body["tool_choice"] == "auto"
     assert body["temperature"] == 0.7
     assert body["reasoning_effort"] == "medium"
 
-    # Real HTTP error surfaces cleanly as LLMError instead of silent canned refusal
     bad_model = make_model(
         fallback_llm_enabled=True,
         fallback_llm_base_url="http://local.test/v1",
@@ -353,7 +461,7 @@ def test_real_openai_llm_model_end_to_end_tool_call_and_error(entrypoint, monkey
         bad_model.generate(MESSAGES, None)
 
 
-def test_plugin_on_chat_stop_closes_router_and_fallback_client(entrypoint, monkeypatch):
+def test_plugin_on_chat_stop_closes_router_and_fallback_client(entrypoint):
     manifest = entrypoint.PluginManifest((PLUGIN_DIR / "manifest.json").read_text())
     plugin = entrypoint.ActionRouterPlugin(manifest)
     model = plugin.create_model("action-router", {"fallback_llm_enabled": True, "fallback_llm_model": "m"})

@@ -11,6 +11,15 @@ from typing import Any, Literal
 from .codec import NAME_ONLY, Policy, parse, prompt, schemas
 from .feedback import prompt as feedback_prompt
 from .head import DEFAULT_MIN_CONFIDENCE, GateV3
+from .local_chat import (
+    action_response_prompt,
+    chat_prompt,
+    clean_plain_text,
+    complex_tool_prompt,
+    event_prompt,
+    memory_prompt,
+    parse_qwen_tool_calls,
+)
 from .native import NativeBridge
 from .retrieval import DEFAULT_EMBEDDER, Retriever, load_encoder, load_lookup_json
 
@@ -205,6 +214,65 @@ class ActionRouter:
         if not response or any(marker in response for marker in ("<|", "<think", "<tool_call", "<function=")):
             raise RuntimeError("The model did not return a plain-text tool reply")
         return response
+
+    def _complete_fitted(self, build_prompt, *, limit: int = 256, temperature: float = 0.6) -> tuple[str, int, int]:
+        n_ctx = getattr(self.native, "n_ctx", 4096) or 4096
+        max_prompt_tokens = max(128, n_ctx - limit)
+        max_chars = max(600, max_prompt_tokens * 3)
+        rendered = build_prompt(max_chars)
+        with self._lock:
+            for _ in range(4):
+                if len(self.native.tokens(rendered)) <= max_prompt_tokens:
+                    break
+                max_chars = max(400, max_chars // 2)
+                rendered = build_prompt(max_chars)
+            return self.native.complete(rendered, limit=limit, temperature=temperature)
+
+    def complete_chat(self, messages: list[dict], *, limit: int = 256) -> tuple[str, int, int]:
+        raw, prompt_tokens, output_tokens = self._complete_fitted(
+            lambda budget: chat_prompt(messages, max_chars=budget), limit=limit, temperature=0.6,
+        )
+        return clean_plain_text(raw), prompt_tokens, output_tokens
+
+    def complete_event(self, messages: list[dict], *, limit: int = 192) -> tuple[str, int, int]:
+        raw, prompt_tokens, output_tokens = self._complete_fitted(
+            lambda budget: event_prompt(messages, max_chars=budget), limit=limit, temperature=0.6,
+        )
+        return clean_plain_text(raw), prompt_tokens, output_tokens
+
+    def complete_memory(self, messages: list[dict], *, limit: int = 256) -> tuple[str, int, int]:
+        raw, prompt_tokens, output_tokens = self._complete_fitted(
+            lambda budget: memory_prompt(messages, max_chars=budget), limit=limit, temperature=0.3,
+        )
+        return clean_plain_text(raw), prompt_tokens, output_tokens
+
+    def complete_action_response(self, messages: list[dict], *, limit: int = 256) -> tuple[str, int, int]:
+        raw, prompt_tokens, output_tokens = self._complete_fitted(
+            lambda budget: action_response_prompt(messages, max_chars=budget), limit=limit, temperature=0.5,
+        )
+        return clean_plain_text(raw), prompt_tokens, output_tokens
+
+    def complete_complex_tool(
+        self,
+        messages: list[dict],
+        tools: list[dict[str, Any]],
+        utterance: str = "",
+        *,
+        limit: int = 256,
+    ) -> tuple[str | None, list[dict[str, Any]] | None, int, int]:
+        selected = tools
+        if utterance.strip() and self.shortlist_limit and len(tools) > self.shortlist_limit:
+            selected, _ = self.retriever.select(
+                utterance, tools, self.shortlist_limit, exclude_exact=self.exclude_exact,
+                min_neighbor_sim=self.min_neighbor_sim, policy=self.policy,
+            )
+        raw, prompt_tokens, output_tokens = self._complete_fitted(
+            lambda budget: complex_tool_prompt(messages, selected, max_chars=budget),
+            limit=limit,
+            temperature=0.2,
+        )
+        text, calls = parse_qwen_tool_calls(raw, selected)
+        return text, calls, prompt_tokens, output_tokens
 
     def _close_encoder(self):
         close = getattr(self.encoder, "close", None)

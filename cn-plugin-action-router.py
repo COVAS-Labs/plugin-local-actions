@@ -62,27 +62,38 @@ from lib.PluginSettingDefinitions import (
 PLUGIN_DIR = Path(__file__).absolute().parent
 
 if __package__:
+    from .router_runtime.codec import NAME_ONLY, _permits_open_text, schemas as tool_schemas
     from .router_runtime.engine import (
         ActionRouter, DEFAULT_EMBEDDER, MODEL_FILE, RESPONSE_ADAPTER_FILE, ROUTER_ADAPTER_FILE,
     )
     from .router_runtime.head import DEFAULT_MIN_CONFIDENCE
+    from .router_runtime.local_chat import (
+        MEMORY_CREATION_SUBSTRING,
+        SYNTHETIC_PREFIXES,
+        content_text as _content_text,
+        is_memory_creation_request,
+    )
     from .router_runtime.native import list_devices
 else:
     sys.path.insert(0, str(PLUGIN_DIR))
     try:
+        from router_runtime.codec import NAME_ONLY, _permits_open_text, schemas as tool_schemas
         from router_runtime.engine import (
             ActionRouter, DEFAULT_EMBEDDER, MODEL_FILE, RESPONSE_ADAPTER_FILE, ROUTER_ADAPTER_FILE,
         )
         from router_runtime.head import DEFAULT_MIN_CONFIDENCE
+        from router_runtime.local_chat import (
+            MEMORY_CREATION_SUBSTRING,
+            SYNTHETIC_PREFIXES,
+            content_text as _content_text,
+            is_memory_creation_request,
+        )
         from router_runtime.native import list_devices
     finally:
         sys.path.pop(0)
 
-FALLBACK_RESPONSE = "I'm afraid I don't know how to do that."
-NON_CALL_RESPONSE = "I'm afraid I don't know how to answer that."
-TOOL_RESULT_RESPONSE = ""
-NO_TOOLS_RESPONSE = "..."
 FALLBACK_LLM_BASE_URL = "https://api.openai.com/v1"
+DISMISSED_NO_FALLBACK_ERROR = "Request dismissed, fallback LLM not configured"
 FALLBACK_LLM_REASONING_EFFORTS = (
     ("default", "Default (omit parameter)"),
     ("none", "None"),
@@ -92,31 +103,46 @@ FALLBACK_LLM_REASONING_EFFORTS = (
     ("high", "High"),
     ("xhigh", "Extra high"),
 )
-ADAPTER_FILES = (ROUTER_ADAPTER_FILE, RESPONSE_ADAPTER_FILE)
-FEEDBACK_FALLBACK = "I couldn’t summarize the tool result."
-DEFAULT_THREADS = max(1, (os.cpu_count() or 4) // 2)
-SYNTHETIC_PREFIXES = (
-    "[Game Event,",
-    "[IMPORTANT Game Event,",
-    "[External Event,",
-    "[Ship logbook,",
-    "[Quest dialog]",
-    "[Quest sound]",
+LOCAL_TASK_SETTINGS = (
+    (
+        "local_simple_tool_calls",
+        "Simple tool calls — let the small model execute simple requests for a specific action (recommended)",
+        True,
+    ),
+    (
+        "local_complex_tool_calls",
+        "Complex tool calls — let the small model handle complex requests or execute complex actions including text messages, route plotting, web search, and memory retrieval (not recommended)",
+        False,
+    ),
+    (
+        "local_action_responses",
+        "Action responses — let the small model generate in-character responses after the use of an action (recommended)",
+        True,
+    ),
+    (
+        "local_chat_responses",
+        "Chat responses — let the small model respond to complex queries or chat (not recommended)",
+        False,
+    ),
+    (
+        "local_event_reactions",
+        "Event reactions — let the small model respond to events happening within the game (not recommended)",
+        False,
+    ),
+    (
+        "local_memory_creation",
+        "Memory creation — let the small model summarize events for entry into the logbook (not recommended)",
+        False,
+    ),
 )
+ADAPTER_FILES = (ROUTER_ADAPTER_FILE, RESPONSE_ADAPTER_FILE)
+DEFAULT_THREADS = max(1, (os.cpu_count() or 4) // 2)
 
 
-def _content_text(message: dict) -> str:
-    content = message.get("content")
-    if isinstance(content, list):
-        return "\n".join(
-            part["text"].strip()
-            for part in content
-            if isinstance(part, dict)
-            and part.get("type") == "text"
-            and isinstance(part.get("text"), str)
-            and part["text"].strip()
-        )
-    return content if isinstance(content, str) else ""
+def _is_complex_tool(name: str, schema: dict[str, Any] | None) -> bool:
+    if name in NAME_ONLY:
+        return True
+    return isinstance(schema, dict) and _permits_open_text(schema)
 
 
 def _user_text(message: dict) -> str | None:
@@ -147,15 +173,6 @@ def _latest_tool_result_index(messages: list[dict]) -> int | None:
         if role == "assistant" or (role == "user" and _user_text(message)):
             return None
     return None
-
-
-def extract_latest_tool_result(messages: list[dict]) -> str | None:
-    index = _latest_tool_result_index(messages)
-    return _content_text(messages[index]) if index is not None else None
-
-
-def is_tool_followup(messages: list[dict]) -> bool:
-    return _latest_tool_result_index(messages) is not None
 
 
 def _tool_call_id(call: Any) -> str | None:
@@ -298,12 +315,13 @@ class ActionRouterLLMModel(LLMModel):
         super().__init__("qwen3.5-0.8b-action-router", provider_name="action-router")
         self.plugin_dir = Path(plugin_dir)
         self.settings = dict(settings)
-        self.fallback_response = _text_setting(settings, "fallback_response", FALLBACK_RESPONSE)
-        self.non_call_response = _text_setting(settings, "non_call_response", NON_CALL_RESPONSE)
-        self.tool_result_response = _text_setting(settings, "tool_result_response", TOOL_RESULT_RESPONSE)
-        self.no_tools_response = _text_setting(settings, "no_tools_response", NO_TOOLS_RESPONSE)
+        self.local_simple_tool_calls = _bool_setting(settings, "local_simple_tool_calls", True)
+        self.local_complex_tool_calls = _bool_setting(settings, "local_complex_tool_calls", False)
+        self.local_action_responses = _bool_setting(settings, "local_action_responses", True)
+        self.local_chat_responses = _bool_setting(settings, "local_chat_responses", False)
+        self.local_event_reactions = _bool_setting(settings, "local_event_reactions", False)
+        self.local_memory_creation = _bool_setting(settings, "local_memory_creation", False)
         self.fallback_llm_enabled = _bool_setting(settings, "fallback_llm_enabled", False)
-        self.fallback_llm_tool_results = _bool_setting(settings, "fallback_llm_tool_results", False)
         self._router: ActionRouter | None = None
         self._fallback_llm: OpenAILLMModel | None = None
         self._fallback_call_ids: dict[str, None] = {}
@@ -330,6 +348,11 @@ class ActionRouterLLMModel(LLMModel):
                 model_path = model_dir / model_files[0]
 
         min_confidence = max(0.0, min(1.0, _float_setting(settings, "min_confidence", DEFAULT_MIN_CONFIDENCE)))
+        policy_kwargs: dict[str, Any] = (
+            {"open_string_tools": None, "blocked_open_tools": frozenset()}
+            if self.local_complex_tool_calls
+            else {"open_string_tools": frozenset()}
+        )
         return ActionRouter(
             model_path=model_path,
             lookup_path=self.plugin_dir / str(settings.get("lookup_file") or "lookup.json"),
@@ -343,7 +366,14 @@ class ActionRouterLLMModel(LLMModel):
             n_ctx=_int_setting(settings, "n_ctx", 4096),
             shortlist_limit=_int_setting(settings, "shortlist_limit", 10),
             verbose=_bool_setting(settings, "verbose", False),
+            **policy_kwargs,
         )
+
+    def _get_router(self) -> ActionRouter:
+        with self._lock:
+            if self._router is None:
+                self._router = self._load_router()
+            return self._router
 
     def _tool_call(self, name: str, arguments: dict[str, Any], index: int) -> Any:
         payload = {
@@ -370,11 +400,18 @@ class ActionRouterLLMModel(LLMModel):
             output_chars=len(output_text) if output_text is not None else None,
         )
 
+    def _has_fallback_llm(self) -> bool:
+        if not self.fallback_llm_enabled:
+            return False
+        base_url = _text_setting(self.settings, "fallback_llm_base_url", FALLBACK_LLM_BASE_URL).strip()
+        model_name = _text_setting(self.settings, "fallback_llm_model", "").strip()
+        return bool(base_url and model_name)
+
     def _load_fallback_llm(self) -> OpenAILLMModel:
         base_url = _text_setting(self.settings, "fallback_llm_base_url", FALLBACK_LLM_BASE_URL).strip()
         model_name = _text_setting(self.settings, "fallback_llm_model", "").strip()
         if not base_url or not model_name:
-            raise LLMError("Fallback LLM is enabled, but Base URL and Model name are required.")
+            raise LLMError(DISMISSED_NO_FALLBACK_ERROR)
         api_key = _text_setting(self.settings, "fallback_llm_api_key", "").strip() or "-"
         temperature = max(0.0, min(2.0, _float_setting(self.settings, "fallback_llm_temperature", 1.0)))
         reasoning_effort = _text_setting(self.settings, "fallback_llm_reasoning_effort", "default").strip() or "default"
@@ -409,6 +446,55 @@ class ActionRouterLLMModel(LLMModel):
                             self._fallback_call_ids.pop(next(iter(self._fallback_call_ids)))
         return text, calls, usage
 
+    def _fallback_or_dismiss(
+        self,
+        messages: List[dict],
+        tools: List[dict] | None = None,
+        tool_choice: Any = None,
+    ) -> tuple[str | None, List[Any] | None, ModelUsageStats]:
+        if not self._has_fallback_llm():
+            raise LLMError(DISMISSED_NO_FALLBACK_ERROR)
+        return self._call_fallback_llm(messages, tools, tool_choice)
+
+    def _run_local_text(
+        self, kind: str, messages: List[dict], started_at: float,
+    ) -> tuple[str, None, ModelUsageStats]:
+        try:
+            router = self._get_router()
+            method = getattr(router, f"complete_{kind}")
+            response, prompt_tokens, output_tokens = method(messages)
+        except Exception as exc:
+            raise LLMError(f"Action Router local {kind} generation failed: {exc}", exc) from exc
+        if not isinstance(response, str) or not response.strip():
+            raise LLMError(f"Action Router local {kind} generation returned an empty response")
+        return response, None, self._usage(started_at, response, prompt_tokens, output_tokens)
+
+    def _run_local_complex_tool(
+        self,
+        messages: List[dict],
+        tools: List[dict],
+        utterance: str,
+        started_at: float,
+    ) -> tuple[str | None, List[Any] | None, ModelUsageStats]:
+        try:
+            router = self._get_router()
+            text, raw_calls, prompt_tokens, output_tokens = router.complete_complex_tool(messages, tools, utterance)
+        except Exception as exc:
+            raise LLMError(f"Action Router local complex tool generation failed: {exc}", exc) from exc
+        if raw_calls:
+            calls = []
+            for index, item in enumerate(raw_calls):
+                call = self._tool_call(item["name"], item.get("arguments") or {}, index=index)
+                call_id = _tool_call_id(call)
+                if call_id:
+                    with self._lock:
+                        self._fallback_call_ids.pop(call_id, None)
+                calls.append(call)
+            return None, calls, self._usage(started_at, None, prompt_tokens, output_tokens)
+        if text:
+            return text, None, self._usage(started_at, text, prompt_tokens, output_tokens)
+        raise LLMError("Action Router local complex tool generation returned an empty response")
+
     def generate(
         self,
         messages: List[dict],
@@ -416,86 +502,103 @@ class ActionRouterLLMModel(LLMModel):
         tool_choice: Any = None,
     ) -> tuple[str | None, List[Any] | None, ModelUsageStats]:
         started_at = perf_counter()
+
+        # 1. Action responses (pending tool results)
         result_index = _latest_tool_result_index(messages)
         if result_index is not None:
             feedback = _feedback_messages(messages, result_index)
-            if self.fallback_llm_enabled:
-                trailing_ids = _trailing_tool_call_ids(messages, result_index)
-                with self._lock:
-                    from_fallback = any(call_id in self._fallback_call_ids for call_id in trailing_ids)
-                if self.fallback_llm_tool_results or from_fallback or len(trailing_ids) > 1 or feedback is None:
+            trailing_ids = _trailing_tool_call_ids(messages, result_index)
+            with self._lock:
+                from_fallback = any(call_id in self._fallback_call_ids for call_id in trailing_ids)
+            if from_fallback and self._has_fallback_llm():
+                return self._call_fallback_llm(messages, tools, tool_choice)
+            if not self.local_action_responses:
+                return self._fallback_or_dismiss(messages, tools, tool_choice)
+            if feedback is not None and len(trailing_ids) == 1:
+                try:
+                    router = self._get_router()
+                    response = router.feedback(feedback)
+                    if isinstance(response, str) and response.strip():
+                        return response, None, self._usage(started_at, response)
+                except Exception as exc:
+                    log("debug", f"Action Router could not generate tool feedback: {exc}")
+                    if self._has_fallback_llm():
+                        return self._call_fallback_llm(messages, tools, tool_choice)
+                    raise LLMError(f"Action Router action response failed: {exc}", exc) from exc
+                if self._has_fallback_llm():
                     return self._call_fallback_llm(messages, tools, tool_choice)
-                if not self.tool_result_response.strip():
-                    response = self._generate_feedback(feedback)
-                    return response, None, self._usage(started_at, response)
-                return self.tool_result_response, None, self._usage(started_at, self.tool_result_response)
-            if not self.tool_result_response.strip() and (feedback is not None or (tools and tool_choice != "none")):
-                response = self._generate_feedback(feedback)
-                return response, None, self._usage(started_at, response)
+                raise LLMError("Action Router action response returned an empty reply")
+            if self._has_fallback_llm():
+                return self._call_fallback_llm(messages, tools, tool_choice)
+            return self._run_local_text("action_response", messages, started_at)
 
-        if not tools:
-            if self.fallback_llm_enabled:
-                return self._call_fallback_llm(messages, tools, tool_choice)
-            return self.no_tools_response, None, self._usage(started_at, self.no_tools_response)
-        if tool_choice == "none":
-            if self.fallback_llm_enabled:
-                return self._call_fallback_llm(messages, tools, tool_choice)
-            return self.non_call_response, None, self._usage(started_at, self.non_call_response)
-        if isinstance(tool_choice, dict) and self.fallback_llm_enabled:
-            return self._call_fallback_llm(messages, tools, tool_choice)
-        if result_index is not None:
-            return self.tool_result_response, None, self._usage(started_at, self.tool_result_response)
+        # 2. Memory creation (identified by system prompt substring)
+        if not tools and is_memory_creation_request(messages):
+            if self.local_memory_creation:
+                return self._run_local_text("memory", messages, started_at)
+            return self._fallback_or_dismiss(messages, tools, tool_choice)
 
         utterance = extract_latest_user_utterance(messages)
+
+        # 3. Event reactions (no fresh user utterance — game/external/quest events)
         if not utterance:
-            if self.fallback_llm_enabled:
-                return self._call_fallback_llm(messages, tools, tool_choice)
-            return self.non_call_response, None, self._usage(started_at, self.non_call_response)
+            if self.local_event_reactions:
+                return self._run_local_text("event", messages, started_at)
+            return self._fallback_or_dismiss(messages, tools, tool_choice)
 
+        # 4. Pure chat (no tools offered or tool_choice="none")
+        if not tools or tool_choice == "none":
+            if self.local_chat_responses:
+                return self._run_local_text("chat", messages, started_at)
+            return self._fallback_or_dismiss(messages, tools, tool_choice)
+
+        # 5. Forced tool_choice dict -> complex tool call
+        if isinstance(tool_choice, dict):
+            if not self.local_complex_tool_calls:
+                return self._fallback_or_dismiss(messages, tools, tool_choice)
+            forced_name = (tool_choice.get("function") or {}).get("name") if isinstance(tool_choice.get("function"), dict) else None
+            forced_tools = [t for t in tools if (t.get("function") or {}).get("name") == forced_name] if forced_name else tools
+            return self._run_local_complex_tool(messages, forced_tools or tools, utterance, started_at)
+
+        # 6. Short-circuit if all local user-utterance categories are disabled
+        if not (self.local_simple_tool_calls or self.local_complex_tool_calls or self.local_chat_responses):
+            return self._fallback_or_dismiss(messages, tools, tool_choice)
+
+        # 7. Run local V4 Typed-DSL router
         try:
-            with self._lock:
-                if self._router is None:
-                    self._router = self._load_router()
-                result = self._router.predict(tools, utterance)
-
-            if result.kind == "call" and isinstance(result.decision, dict):
-                call = self._tool_call(result.decision["name"], result.decision.get("arguments") or {}, index=0)
-                call_id = _tool_call_id(call)
-                if call_id:
-                    with self._lock:
-                        self._fallback_call_ids.pop(call_id, None)
-                usage = self._usage(started_at, result.completion, result.prompt_tokens, result.output_tokens)
-                return None, [call], usage
+            router = self._get_router()
+            result = router.predict(tools, utterance)
         except Exception as exc:
             raise LLMError(f"Action Router inference failed: {exc}", exc) from exc
 
+        if result.kind == "call" and isinstance(result.decision, dict):
+            name = result.decision["name"]
+            offered = tool_schemas(tools)
+            is_complex = _is_complex_tool(name, offered.get(name))
+            if (is_complex and not self.local_complex_tool_calls) or (not is_complex and not self.local_simple_tool_calls):
+                return self._fallback_or_dismiss(messages, tools, tool_choice)
+            call = self._tool_call(name, result.decision.get("arguments") or {}, index=0)
+            call_id = _tool_call_id(call)
+            if call_id:
+                with self._lock:
+                    self._fallback_call_ids.pop(call_id, None)
+            usage = self._usage(started_at, result.completion, result.prompt_tokens, result.output_tokens)
+            return None, [call], usage
+
         if getattr(result, "confident_non_call", False):
             log("debug", f"Action Router classified non-call (stage={result.stage}, confidence={getattr(result, 'confidence', 0.0):.3f})")
-            response = self.non_call_response
-        elif result.kind == "hint":
-            log("debug", f"Action Router withheld hint {result.decision} for LLM fallback (stage={result.stage})")
-            response = self.fallback_response
+            if self.local_chat_responses:
+                return self._run_local_text("chat", messages, started_at)
+            return self._fallback_or_dismiss(messages, tools, tool_choice)
+
+        if result.kind == "hint":
+            log("debug", f"Action Router withheld hint {result.decision} (stage={result.stage})")
         else:
             log("debug", f"Action Router returned call fallback (stage={result.stage}, confidence={getattr(result, 'confidence', 0.0):.3f})")
-            response = self.fallback_response
 
-        if self.fallback_llm_enabled:
-            return self._call_fallback_llm(messages, tools, tool_choice)
-        usage = self._usage(started_at, response, result.prompt_tokens, result.output_tokens)
-        return response, None, usage
-
-    def _generate_feedback(self, messages: list[dict] | None) -> str:
-        if messages is not None:
-            try:
-                with self._lock:
-                    if self._router is None:
-                        self._router = self._load_router()
-                    response = self._router.feedback(messages)
-                if isinstance(response, str) and response.strip():
-                    return response
-            except Exception as exc:
-                log("debug", f"Action Router could not generate tool feedback: {exc}")
-        return FEEDBACK_FALLBACK
+        if self.local_complex_tool_calls:
+            return self._run_local_complex_tool(messages, tools, utterance, started_at)
+        return self._fallback_or_dismiss(messages, tools, tool_choice)
 
     def close(self) -> None:
         with self._lock:
@@ -559,6 +662,13 @@ class ActionRouterPlugin(PluginBase):
                     readonly=False, placeholder=None, default_value=False,
                 ),
             ]),
+            SettingsGrid(key="local_tasks", label="Local model tasks", fields=[
+                ToggleSetting(
+                    key=key, label=label, type="toggle",
+                    readonly=False, placeholder=None, default_value=default,
+                )
+                for key, label, default in LOCAL_TASK_SETTINGS
+            ]),
             SettingsGrid(key="fallback_llm", label="Fallback LLM (OpenAI-compatible)", fields=[
                 ToggleSetting(
                     key="fallback_llm_enabled", label="Enable fallback LLM", type="toggle",
@@ -574,10 +684,9 @@ class ActionRouterPlugin(PluginBase):
                         ParagraphSetting(
                             key="fallback_llm_about", label=None, type="paragraph", readonly=True, placeholder=None,
                             content=(
-                                "Passes any request the local action router does not execute directly "
-                                "(complex or uncertain actions, conversation, game events, memory summaries, "
-                                "and follow-ups to fallback tool calls) transparently to an OpenAI-compatible "
-                                "LLM with full tools and conversation history."
+                                "Transparently handles any task category disabled above (as well as follow-ups "
+                                "to fallback-initiated tool calls) with full tools and conversation history. "
+                                "If no fallback LLM is configured, disabled categories are dismissed."
                             ),
                         ),
                         TextSetting(
@@ -600,25 +709,8 @@ class ActionRouterPlugin(PluginBase):
                             SelectOption(key=effort, label=label, value=effort, disabled=False)
                             for effort, label in FALLBACK_LLM_REASONING_EFFORTS
                         ]),
-                        ToggleSetting(
-                            key="fallback_llm_tool_results",
-                            label="Use fallback LLM for local tool responses",
-                            type="toggle", readonly=False, placeholder=None, default_value=False,
-                        ),
                     ],
                 ),
-            ]),
-            SettingsGrid(key="responses", label="Responses", fields=[
-                TextSetting(
-                    key=key, label=label, type="text", readonly=False, placeholder=None,
-                    default_value=default, max_length=None, min_length=None, hidden=False,
-                )
-                for key, label, default in (
-                    ("fallback_response", "Call fallback response", FALLBACK_RESPONSE),
-                    ("non_call_response", "Non-call response", NON_CALL_RESPONSE),
-                    ("tool_result_response", "Tool completion response (empty = generate in-character feedback)", TOOL_RESULT_RESPONSE),
-                    ("no_tools_response", "No-tools response", NO_TOOLS_RESPONSE),
-                )
             ]),
         ]
         self.model_providers = [

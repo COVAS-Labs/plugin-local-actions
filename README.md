@@ -3,27 +3,41 @@
 Select **Action Router (Qwen3.5-0.8B)** in the main LLM settings. The provider ID is
 `action-router` and it is available only in the `llm` slot.
 
-The local Qwen3.5-0.8B V4 Typed-DSL router takes the latest user utterance and the tools
-offered by COVAS:NEXT. A complete, accepted decision returns one tool call with typed
-arguments. Everything else can either use the built-in local responses or pass through
-transparently to an optional OpenAI-compatible **Fallback LLM** (off by default).
+The local Qwen3.5-0.8B V4 Typed-DSL router handles explicit local tool calls and
+in-character spoken action responses on CPU or Vulkan, with per-category toggles deciding
+which tasks stay on the small local model and which pass through transparently to an
+optional OpenAI-compatible **Fallback LLM**.
 
-### Fallback LLM (optional)
+### Local model tasks
 
-Enable **Enable fallback LLM** under **Fallback LLM (OpenAI-compatible)** to delegate
-every turn the local router does not handle directly to a standard OpenAI-compatible LLM
-via COVAS:NEXT's `OpenAILLMModel`:
+Each task category has its own toggle controlling whether the local Qwen3.5-0.8B model
+handles it. The two recommended categories use trained LoRA adapters and are enabled by
+default; the four non-recommended categories use compressed prompts on the base
+Qwen3.5-0.8B model without any adapter and are disabled by default:
 
-- **Complex or uncertain actions (`hint` / call fallback):** passed through with the full
-  `messages`, `tools`, and `tool_choice` so the fallback LLM can execute tool calls or
-  answer conversationally.
-- **Follow-ups to fallback tool calls & parallel/unmatched tool results:** automatically
-  routed back to the fallback LLM so multi-step tool chains work transparently.
-- **Conversation, game events, and memory summaries:** passed through unmodified,
-  preserving COVAS:NEXT's prompt structure and prefix caching.
-- **Local tool completions:** continue using the fast local spoken-response adapter (or
-  custom **Tool completion response**) by default. Enable **Use fallback LLM for local
-  tool responses** to send those to the fallback LLM as well.
+| Category | Setting | Default | Behavior when enabled locally |
+| --- | --- | --- | --- |
+| Simple tool calls | `local_simple_tool_calls` | `true` (recommended) | Runs the V4 Typed-DSL routing adapter on closed/simple actions. |
+| Complex tool calls | `local_complex_tool_calls` | `false` (not recommended) | Allows open-argument actions (text messages, route plotting, web search, memory retrieval) and falls back to the unadapted base model with a compressed tool prompt when V4 abstains or hints. |
+| Action responses | `local_action_responses` | `true` (recommended) | Uses the trained spoken-response adapter for matched local tool completions (and compressed unadapted generation if no fallback LLM is configured for multi-tool/unmatched results). Follow-ups to fallback-initiated tool calls always route back to the fallback LLM when configured. |
+| Chat responses | `local_chat_responses` | `false` (not recommended) | Answers non-action conversation or queries with a compressed prompt on the base model without any adapter. |
+| Event reactions | `local_event_reactions` | `false` (not recommended) | Reacts to in-game/external/quest events (no fresh user utterance) with a compressed prompt on the base model without any adapter. |
+| Memory creation | `local_memory_creation` | `false` (not recommended) | Identified by the `"long-term memory storage"` substring in the system prompt; summarizes events for the ship logbook with a compressed prompt on the base model without any adapter. |
+
+When a category is disabled locally:
+
+- If a **Fallback LLM** is enabled and configured, the request passes through
+  transparently to COVAS:NEXT's `OpenAILLMModel` with the original `messages`, `tools`,
+  and `tool_choice`.
+- If no fallback LLM is configured, the call errors with
+  `Request dismissed, fallback LLM not configured`.
+
+### Fallback LLM (OpenAI-compatible)
+
+Enable **Enable fallback LLM** to delegate disabled categories (and multi-step follow-ups
+to fallback-initiated tool calls) transparently to any OpenAI-compatible endpoint via
+COVAS:NEXT's `OpenAILLMModel` (including tool schema normalization, retries, usage stats,
+and `LLMError` reporting).
 
 | Setting | Default | Description |
 | --- | --- | --- |
@@ -33,31 +47,8 @@ via COVAS:NEXT's `OpenAILLMModel`:
 | Model name (`fallback_llm_model`) | Empty | Exact model ID served by the endpoint; required when enabled. |
 | Temperature (`fallback_llm_temperature`) | `1.0` | Sampling temperature (`0.0`–`2.0`). |
 | Reasoning effort (`fallback_llm_reasoning_effort`) | `default` | `default` omits the parameter; otherwise sent as `reasoning_effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`). |
-| Use fallback LLM for local tool responses (`fallback_llm_tool_results`) | `false` | Off keeps local router tool completions on the local response adapter. |
 
-Fallback requests reuse COVAS:NEXT's `OpenAILLMModel` directly (including tool schema
-normalization, retries, usage stats, and `LLMError` reporting). Restart an active
-conversation after changing provider settings.
-
-### Responses (offline / local)
-
-The provider's **Responses** settings apply when the fallback LLM is off (and **Tool
-completion response** also applies to local router actions while **Use fallback LLM for
-local tool responses** is off). Leaving **Tool completion response** empty lets Qwen
-generate a spoken reply using the active character prompt, the executed call and its
-result, and the latest request when present. This also covers actions triggered directly
-from the UI. Qwen uses the same loaded base for both passes and switches to the response
-adapter while writing the reply. Generated feedback is enabled by default on new
-configurations. If an upgrade retains a saved reply such as `done`, clear **Tool
-completion response** to try generation. Enter text to use a fixed reply. Leaving the
-other fields empty gives an empty response.
-
-| Setting | Default | When used |
-| --- | --- | --- |
-| Call fallback response (`fallback_response`) | `I'm afraid I don't know how to do that.` | The router detected a tool call or possible call that requires LLM fallback (e.g., name-only hint, low confidence, or blocked/open arguments). |
-| Non-call response (`non_call_response`) | `I'm afraid I don't know how to answer that.` | The router is confident the request is not a tool call, tool use is disabled (`tool_choice="none"`), or there is no fresh user utterance. |
-| Tool completion response (`tool_result_response`) | Empty (generate) | After a tool result. Empty generates an in-character reply for a matched call and result, even if the follow-up offers no tools. |
-| No-tools response (`no_tools_response`) | `...` | The request has no tools, including memory summarization requests without tools. |
+Restart an active conversation after changing provider settings.
 
 ## Defaults
 

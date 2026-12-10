@@ -171,3 +171,19 @@ def test_feedback_releases_sampler_even_when_adapter_restore_fails(bridge):
         bridge.lib.router_feedback_sampler_open.return_value
     )
     assert bridge.ctx is None
+
+
+def test_complete_detaches_adapter_and_restores_routing_adapter(bridge):
+    bridge.lib.router_feedback_sample.side_effect = [4, 5, 0]
+
+    text, prompt_tokens, output_tokens = bridge.complete("Compressed prompt")
+
+    assert (text, prompt_tokens, output_tokens) == ("xx", 3, 2)
+    assert bridge.position == 0
+    adapter_calls = [
+        entry for entry in bridge.lib.mock_calls
+        if entry[0] in {"router_use_adapter", "router_use_response_adapter", "router_decode"}
+    ]
+    assert adapter_calls[0] == call.router_use_adapter(bridge.ctx, False)
+    assert adapter_calls[-1] == call.router_use_adapter(bridge.ctx, True)
+    bridge.lib.router_use_response_adapter.assert_not_called()

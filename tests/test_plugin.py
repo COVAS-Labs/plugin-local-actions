@@ -16,8 +16,7 @@ import pytest
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1]
 ENTRYPOINT = PLUGIN_DIR / "cn-plugin-action-router.py"
-REFUSAL = "I'm afraid I don't know how to do that."
-NON_CALL_REFUSAL = "I'm afraid I don't know how to answer that."
+DISMISSED_ERROR = "Request dismissed, fallback LLM not configured"
 USER = {"role": "user", "content": "Close the map"}
 TOOL_RESULT = {"role": "tool", "content": "Done"}
 GAME_EVENT = {"role": "user", "content": "[Game Event, now] Event text"}
@@ -141,27 +140,21 @@ def test_device_and_model_settings(entrypoint, monkeypatch, tmp_path):
         "min_confidence": 0.82,
         "lookup_file": "lookup.json",
         "verbose": False,
+        "local_simple_tool_calls": True,
+        "local_complex_tool_calls": False,
+        "local_action_responses": True,
+        "local_chat_responses": False,
+        "local_event_reactions": False,
+        "local_memory_creation": False,
         "fallback_llm_enabled": False,
         "fallback_llm_base_url": "https://api.openai.com/v1",
         "fallback_llm_api_key": "",
         "fallback_llm_model": "",
         "fallback_llm_temperature": 1.0,
         "fallback_llm_reasoning_effort": "default",
-        "fallback_llm_tool_results": False,
-        "fallback_response": REFUSAL,
-        "non_call_response": NON_CALL_REFUSAL,
-        "tool_result_response": "",
-        "no_tools_response": "...",
     }
-    assert {
-        key: (settings[key]["label"], settings[key]["type"])
-        for key in ("fallback_response", "non_call_response", "tool_result_response", "no_tools_response")
-    } == {
-        "fallback_response": ("Call fallback response", "text"),
-        "non_call_response": ("Non-call response", "text"),
-        "tool_result_response": ("Tool completion response (empty = generate in-character feedback)", "text"),
-        "no_tools_response": ("No-tools response", "text"),
-    }
+    for removed in ("fallback_response", "non_call_response", "tool_result_response", "no_tools_response", "fallback_llm_tool_results"):
+        assert removed not in settings
 
 
 @pytest.mark.parametrize(("messages", "expected"), [
@@ -215,99 +208,58 @@ def model_and_router(entrypoint, monkeypatch, tmp_path):
     ("hint", "setMap"),
 ])
 def test_generated_router_outcomes(model_and_router, kind, decision):
+    from lib.Models import LLMError
+
     model, router, factory = model_and_router
     router.predict.return_value = SimpleNamespace(
         kind=kind, decision=decision, stage="test", prompt_tokens=42, output_tokens=7, completion="completion",
     )
 
     factory.assert_not_called()
-    text, calls, usage = model.generate([USER, TOOL_RESULT, USER], TOOLS)
-    factory.assert_called_once()
-    router.predict.assert_called_once_with(TOOLS, "Close the map")
-
     if kind == "call":
+        text, calls, usage = model.generate([USER, TOOL_RESULT, USER], TOOLS)
+        factory.assert_called_once()
+        router.predict.assert_called_once_with(TOOLS, "Close the map")
         assert text is None and calls is not None
         call, = calls
         assert call.type == "function"
         assert call.function.name == "setMap"
         assert call.function.arguments == '{"open": false}'
         assert usage.output_chars == len("completion")
+        assert (usage.input_tokens, usage.output_tokens, usage.total_tokens) == (42, 7, 49)
+        assert usage.provider == "action-router"
+        assert usage.model_name == "qwen3.5-0.8b-action-router"
+        assert usage.response_ms >= 0
+        model.generate([USER], TOOLS)
+        factory.assert_called_once()
     else:
-        assert (text, calls) == (REFUSAL, None)
-        assert usage.output_chars == len(REFUSAL)
+        with pytest.raises(LLMError, match=DISMISSED_ERROR):
+            model.generate([USER, TOOL_RESULT, USER], TOOLS)
+        factory.assert_called_once()
+        router.predict.assert_called_once_with(TOOLS, "Close the map")
 
-    assert (usage.input_tokens, usage.output_tokens, usage.total_tokens) == (42, 7, 49)
-    assert usage.provider == "action-router"
-    assert usage.model_name == "qwen3.5-0.8b-action-router"
-    assert usage.response_ms >= 0
-    model.generate([USER], TOOLS)
-    factory.assert_called_once()
     model.close()
     model.close()
     router.close.assert_called_once_with()
 
 
-@pytest.mark.parametrize(("messages", "tools", "choice", "expected"), [
-    ([USER], None, None, "..."),
-    ([USER], [], None, "..."),
-    ([USER], None, "none", "..."),
-    ([USER], TOOLS, "none", NON_CALL_REFUSAL),
-    ([USER, TOOL_RESULT], TOOLS, "none", NON_CALL_REFUSAL),
-    ([USER, TOOL_RESULT], [], None, "..."),
-    ([USER, TOOL_RESULT], TOOLS, None, "I couldn’t summarize the tool result."),
-    ([USER, TOOL_RESULT, GAME_EVENT], TOOLS, None, "I couldn’t summarize the tool result."),
-    ([USER, TOOL_RESULT, {"role": "system"}, {"role": "user", "content": "  "},
-      {"role": "user", "content": "# Ship status\nDocked: false"}], TOOLS, None, "I couldn’t summarize the tool result."),
-    ([USER, TOOL_RESULT, {"role": "assistant", "content": "Done"}], TOOLS, None, NON_CALL_REFUSAL),
-    ([USER, {"role": "assistant", "content": "Done"}], TOOLS, None, NON_CALL_REFUSAL),
-    ([{"role": "user", "content": "[Quest dialog] Close the map"}], TOOLS, None, NON_CALL_REFUSAL),
+@pytest.mark.parametrize(("messages", "tools", "choice"), [
+    ([USER], None, None),
+    ([USER], [], None),
+    ([USER], None, "none"),
+    ([USER], TOOLS, "none"),
+    ([USER, TOOL_RESULT, {"role": "assistant", "content": "Done"}], TOOLS, None),
+    ([USER, {"role": "assistant", "content": "Done"}], TOOLS, None),
+    ([{"role": "user", "content": "[Quest dialog] Close the map"}], TOOLS, None),
 ])
-def test_fallback_without_loading_router(model_and_router, messages, tools, choice, expected):
+def test_dismissed_without_loading_router_when_category_disabled(model_and_router, messages, tools, choice):
+    from lib.Models import LLMError
+
     model, router, factory = model_and_router
-    text, calls, usage = model.generate(messages, tools, choice)
-    assert (text, calls) == (expected, None)
-    assert usage.output_chars == len(expected)
-    assert (usage.input_tokens, usage.output_tokens, usage.total_tokens) == (0, 0, 0)
+    with pytest.raises(LLMError, match=DISMISSED_ERROR):
+        model.generate(messages, tools, choice)
     factory.assert_not_called()
     router.predict.assert_not_called()
-
-
-@pytest.mark.parametrize(("settings", "expected"), [
-    ({"tool_result_response": "done"}, (REFUSAL, NON_CALL_REFUSAL, "done", "...")),
-    ({"fallback_response": "Try again", "non_call_response": "Ask the LLM",
-      "tool_result_response": "Complete", "no_tools_response": "Standing by"},
-     ("Try again", "Ask the LLM", "Complete", "Standing by")),
-    ({"fallback_response": "", "non_call_response": "", "tool_result_response": 42, "no_tools_response": None},
-     ("", "", "42", "...")),
-    ({"fallback_response": "", "non_call_response": "", "tool_result_response": "", "no_tools_response": ""},
-     ("", "", "I couldn’t summarize the tool result.", "")),
-])
-def test_custom_responses(entrypoint, monkeypatch, tmp_path, settings, expected):
-    router = Mock()
-    factory = Mock(return_value=router)
-    monkeypatch.setattr(entrypoint, "ActionRouter", factory)
-    model = entrypoint.ActionRouterLLMModel(tmp_path, settings)
-    fallback, non_call, tool_result, no_tools = expected
-
-    assert model.generate([USER], [])[:2] == (no_tools, None)
-    assert model.generate([USER, TOOL_RESULT, GAME_EVENT], TOOLS)[:2] == (tool_result, None)
-    assert model.generate([USER], TOOLS, "none")[:2] == (non_call, None)
-    assert model.generate([GAME_EVENT], TOOLS)[:2] == (non_call, None)
-    factory.assert_not_called()
-
-    for kind, decision, confident_non_call, want in (
-        ("fallback", None, False, fallback),
-        ("hint", "setMap", False, fallback),
-        ("fallback", None, True, non_call),
-    ):
-        router.predict.return_value = SimpleNamespace(
-            kind=kind, decision=decision, stage="test", confidence=0.95 if confident_non_call else 0.5,
-            confident_non_call=confident_non_call, prompt_tokens=42, output_tokens=7,
-        )
-        text, calls, usage = model.generate([USER], TOOLS)
-        assert (text, calls) == (want, None)
-        assert usage.output_chars == len(want)
-    factory.assert_called_once()
 
 
 PERSONA = {"role": "system", "content": "You are a reserved ship computer."}
@@ -381,19 +333,17 @@ def test_blank_response_summarizes_ui_action(entrypoint, monkeypatch, tmp_path, 
 
 
 @pytest.mark.parametrize(("tools", "choice"), [(TOOLS, None), ([], None), (None, None), (TOOLS, "none")])
-def test_blank_response_generates_minimal_feedback(entrypoint, monkeypatch, tmp_path, tools, choice):
+def test_action_response_generates_minimal_feedback(entrypoint, monkeypatch, tmp_path, tools, choice):
     router = Mock()
     router.feedback.return_value = "Navigation display secured, Commander."
     monkeypatch.setattr(entrypoint, "ActionRouter", Mock(return_value=router))
-    model = entrypoint.ActionRouterLLMModel(tmp_path, {"tool_result_response": "  "})
-    other_call = {**MAP_CALL, "id": "other"}
-    other_result = {**MAP_RESULT, "tool_call_id": "other", "content": "Other result."}
-    assistant = {"role": "assistant", "tool_calls": [other_call, MAP_CALL], "content": "Unrelated text"}
+    model = entrypoint.ActionRouterLLMModel(tmp_path, {})
+    assistant = {"role": "assistant", "tool_calls": [MAP_CALL], "content": "Unrelated text"}
     multipart = {**MAP_RESULT, "content": [{"type": "text", "text": MAP_RESULT["content"]}]}
     messages = [
         PERSONA, {"role": "user", "content": "Open the map"},
         {"role": "assistant", "tool_calls": [MAP_CALL]}, MAP_RESULT,
-        USER, GAME_EVENT, assistant, other_result, multipart, GAME_EVENT,
+        USER, GAME_EVENT, assistant, multipart, GAME_EVENT,
     ]
 
     text, calls, usage = model.generate(messages, tools, choice)
@@ -406,32 +356,52 @@ def test_blank_response_generates_minimal_feedback(entrypoint, monkeypatch, tmp_
     router.predict.assert_not_called()
 
 
-@pytest.mark.parametrize(("tail", "tools", "expected"), [
-    ([{"role": "assistant", "content": "Already replied."}], TOOLS, NON_CALL_REFUSAL),
-    ([USER], [], "..."),
-    ([{"role": "assistant", "tool_calls": [{**MAP_CALL, "id": "other"}]}, MAP_RESULT],
-     TOOLS, "I couldn’t summarize the tool result."),
-    ([USER, MAP_RESULT], TOOLS, "I couldn’t summarize the tool result."),
-    ([{**MAP_RESULT, "content": ""}], TOOLS, "I couldn’t summarize the tool result."),
+@pytest.mark.parametrize(("tail", "tools"), [
+    ([{"role": "assistant", "content": "Already replied."}], TOOLS),
+    ([USER], []),
 ])
-def test_blank_response_rejects_stale_or_malformed_results(
-    entrypoint, monkeypatch, tmp_path, tail, tools, expected,
+def test_stale_tool_results_are_dismissed_without_fallback(
+    entrypoint, monkeypatch, tmp_path, tail, tools,
 ):
+    from lib.Models import LLMError
+
     factory = Mock()
     monkeypatch.setattr(entrypoint, "ActionRouter", factory)
-    model = entrypoint.ActionRouterLLMModel(tmp_path, {"tool_result_response": ""})
+    model = entrypoint.ActionRouterLLMModel(tmp_path, {})
     messages = [PERSONA, USER, {"role": "assistant", "tool_calls": [MAP_CALL]}, MAP_RESULT]
-    assert model.generate([*messages, *tail], tools)[:2] == (expected, None)
+    with pytest.raises(LLMError, match=DISMISSED_ERROR):
+        model.generate([*messages, *tail], tools)
     factory.assert_not_called()
 
 
+@pytest.mark.parametrize("tail", [
+    [{"role": "assistant", "tool_calls": [{**MAP_CALL, "id": "other"}]}, MAP_RESULT],
+    [USER, MAP_RESULT],
+    [{**MAP_RESULT, "content": ""}],
+])
+def test_unmatched_tool_result_uses_unadapted_action_response_locally(
+    entrypoint, monkeypatch, tmp_path, tail,
+):
+    router = Mock()
+    router.complete_action_response.return_value = ("Action completed.", 20, 4)
+    monkeypatch.setattr(entrypoint, "ActionRouter", Mock(return_value=router))
+    model = entrypoint.ActionRouterLLMModel(tmp_path, {})
+    messages = [PERSONA, USER, {"role": "assistant", "tool_calls": [MAP_CALL]}, MAP_RESULT]
+    assert model.generate([*messages, *tail], TOOLS)[:2] == ("Action completed.", None)
+    router.complete_action_response.assert_called_once()
+    router.feedback.assert_not_called()
+
+
 @pytest.mark.parametrize("feedback", [Mock(side_effect=RuntimeError("native failure")), Mock(return_value=" ")])
-def test_blank_response_falls_back_when_generation_fails(entrypoint, monkeypatch, tmp_path, feedback):
+def test_action_response_raises_llm_error_when_generation_fails_without_fallback(entrypoint, monkeypatch, tmp_path, feedback):
+    from lib.Models import LLMError
+
     router = Mock(feedback=feedback)
     monkeypatch.setattr(entrypoint, "ActionRouter", Mock(return_value=router))
-    model = entrypoint.ActionRouterLLMModel(tmp_path, {"tool_result_response": ""})
+    model = entrypoint.ActionRouterLLMModel(tmp_path, {})
     messages = [PERSONA, USER, {"role": "assistant", "tool_calls": [MAP_CALL]}, MAP_RESULT]
-    assert model.generate(messages, [])[:2] == ("I couldn’t summarize the tool result.", None)
+    with pytest.raises(LLMError):
+        model.generate(messages, [])
     router.predict.assert_not_called()
 
 
@@ -523,7 +493,9 @@ def test_runtime_paths_and_vulkan_environment(entrypoint, monkeypatch, tmp_path,
         )))
 
     monkeypatch.setattr(entrypoint, "ActionRouter", load)
-    assert model.generate([USER], TOOLS)[:2] == (REFUSAL, None)
+    from lib.Models import LLMError
+    with pytest.raises(LLMError, match=DISMISSED_ERROR):
+        model.generate([USER], TOOLS)
 
 
 def test_inference_error_uses_host_error_type(model_and_router):
@@ -885,7 +857,7 @@ plugin = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(plugin)
 
 model = plugin.ActionRouterLLMModel(Path.cwd(), {
-    "device": "cpu", "n_gpu_layers": 0, "tool_result_response": "",
+    "device": "cpu", "n_gpu_layers": 0,
 })
 tools = [{
     "type": "function",
@@ -975,7 +947,7 @@ try:
                 {"role": "tool", "tool_call_id": ui_call["id"], "content": outcome},
             ], [])
             assert feedback_calls is None
-            assert reply and reply.strip() and reply != plugin.FEEDBACK_FALLBACK, reply
+            assert reply and reply.strip(), reply
             assert not any(marker in reply for marker in ("<", ">", "*", "\\n")), reply
             assert any(word in reply.lower() for word in expected), reply
     print(result.decision)
