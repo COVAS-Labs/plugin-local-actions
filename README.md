@@ -3,25 +3,26 @@
 Select **Action Router (Qwen3.5-0.8B)** in the main LLM settings. The provider ID is
 `action-router` and it is available only in the `llm` slot.
 
-The local Qwen3.5-0.8B V4 Typed-DSL router handles explicit local tool calls and
-in-character spoken action responses on CPU or Vulkan, with per-category toggles deciding
+The local Qwen3.5-0.8B V5 Typed-DSL router handles explicit local tool calls,
+in-character spoken action responses, compressed-context RAG closed Q&A, and
+in-character event reactions on CPU or Vulkan, with per-category toggles deciding
 which tasks stay on the small local model and which pass through transparently to an
 optional OpenAI-compatible **Fallback LLM**.
 
 ### Local model tasks
 
 Each task category has its own toggle controlling whether the local Qwen3.5-0.8B model
-handles it. The two recommended categories use trained LoRA adapters and are enabled by
-default; the four non-recommended categories use compressed prompts on the base
-Qwen3.5-0.8B model without any adapter and are disabled by default:
+handles it. The four trained LoRA adapters share the single pinned Qwen3.5-0.8B base
+model in memory via `llama_set_adapters_lora`:
 
 | Category | Setting | Default | Behavior when enabled locally |
 | --- | --- | --- | --- |
-| Simple tool calls | `local_simple_tool_calls` | `true` (recommended) | Runs the V4 Typed-DSL routing adapter on tools without free-form string arguments (including integers and other high-cardinality non-string values when confident). |
-| Complex tool calls | `local_complex_tool_calls` | `false` (not recommended) | Allows tools with free-form string arguments (text messages, route plotting, web search, memory retrieval) and falls back to the unadapted base model with a compressed tool prompt when V4 abstains or hints. |
-| Action responses | `local_action_responses` | `true` (recommended) | Uses the trained spoken-response adapter for matched local tool completions (and compressed unadapted generation if no fallback LLM is configured for multi-tool/unmatched results). Follow-ups to fallback-initiated tool calls always route back to the fallback LLM when configured. |
-| Chat responses | `local_chat_responses` | `false` (not recommended) | Answers non-action conversation or queries with a compressed prompt on the base model without any adapter. |
-| Event reactions | `local_event_reactions` | `false` (not recommended) | Reacts to in-game/external/quest events (no fresh user utterance) with a compressed prompt on the base model without any adapter. |
+| Simple tool calls | `local_simple_tool_calls` | `true` (recommended) | Runs the V5 Typed-DSL routing adapter on tools without free-form string arguments (including integers and other high-cardinality non-string values when confident). |
+| Complex tool calls | `local_complex_tool_calls` | `false` (not recommended) | Allows tools with free-form string arguments (text messages, route plotting, web search, memory retrieval) and falls back to the unadapted base model with a compressed tool prompt when V5 abstains or hints. |
+| Action responses | `local_action_responses` | `true` (recommended) | Uses the trained spoken-response adapter (`response-adapter.gguf`) for matched local tool completions (and compressed unadapted generation if no fallback LLM is configured for multi-tool/unmatched results). Follow-ups to fallback-initiated tool calls always route back to the fallback LLM when configured. |
+| Closed Q&A | `local_closed_qa` | `false` (recommended with Q&A adapter) | Uses hybrid Granite 97M section retrieval (`context_rag.py`) and the trained Q&A adapter (`qa-adapter.gguf`) to answer factual status/context questions locally when context is sufficient, escalating uncertain or unanswerable questions to the fallback LLM. |
+| Chat responses | `local_chat_responses` | `false` (not recommended) | Answers open Q&A and non-action conversation with a compressed prompt on the base model without any adapter. |
+| Event reactions | `local_event_reactions` | `false` (recommended with event adapter) | Reacts to pending `[IMPORTANT ...]` in-game, external, and quest events (no fresh user utterance) using the trained event-reactions adapter (`event-adapter.gguf`, falling back to the base model if absent). |
 | Memory creation | `local_memory_creation` | `false` (not recommended) | Identified by the `"long-term memory storage"` substring in the system prompt; summarizes events for the ship logbook with a compressed prompt on the base model without any adapter. |
 
 When a category is disabled locally:
@@ -111,7 +112,9 @@ set the environment variable before launching COVAS:NEXT so it also applies duri
 device discovery.
 
 The default Qwen model is `model/model-q4_k_m.gguf` paired with
-`model/router-adapter.gguf` for tool calls and `model/response-adapter.gguf` for spoken feedback. If you stage
+`model/router-adapter.gguf` for tool calls and 4-way triage, `model/response-adapter.gguf`
+for spoken action feedback, `model/qa-adapter.gguf` for compressed-context RAG closed Q&A,
+and `model/event-adapter.gguf` for in-character event reactions. If you stage
 another Qwen router GGUF in `model/`, restart COVAS:NEXT to expose the
 **Model file** picker. Retrieval uses Granite Embedding 97M Multilingual R2
 Q8_0 (`model/granite-embedding-97m-q8_0.gguf`) on the CPU. Both models run
@@ -151,7 +154,7 @@ near misses, including cases where the tool is unavailable.
 ## Local development and packaging
 
 From `plugin-action-router/`, run `uv run --locked python scripts/stage_local_assets.py`
-to verify and stage the locally cached Qwen, routing adapter, response adapter, and Granite GGUF files. Use
+to verify and stage the locally cached Qwen base, routing adapter, response adapter, Q&A adapter, event adapter, and Granite GGUF files. Use
 `--download-qwen` or `--download-embedder` with `huggingface_hub` installed to
 fetch missing files. Use `--symlink` to link verified local assets during development.
 
@@ -167,6 +170,7 @@ uv run --locked python scripts/export_router_assets.py /path/to/output
 
 The exporter verifies and copies the original Q4_K_M base used for training and
 the matching fused-target F16 LoRA. The release workflow and local staging verify
-all four SHA-256 digests in `model/freeze.json` before installing the Qwen base as
-`model/model-q4_k_m.gguf`, the adapters as `model/router-adapter.gguf` and `model/response-adapter.gguf`, and the
-Granite embedder as `model/granite-embedding-97m-q8_0.gguf`.
+all six SHA-256 digests in `model/freeze.json` before installing the Qwen base as
+`model/model-q4_k_m.gguf`, the adapters as `model/router-adapter.gguf`,
+`model/response-adapter.gguf`, `model/qa-adapter.gguf`, and `model/event-adapter.gguf`,
+and the Granite embedder as `model/granite-embedding-97m-q8_0.gguf`.

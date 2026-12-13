@@ -21,6 +21,9 @@ def main():
             f"model/{freeze['response_adapter']}": freeze["response_adapter_sha256"],
             f"model/{freeze['embedder']}": freeze["embedder_sha256"],
         }
+        for key in ("qa_adapter", "event_adapter"):
+            if key in freeze:
+                assets[f"model/{freeze[key]}"] = freeze[f"{key}_sha256"]
         with ZipFile(args.archive) as archive:
             names = archive.namelist()
             if names.count("model/freeze.json") != 1 or archive.read("model/freeze.json") != frozen_manifest:

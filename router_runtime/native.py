@@ -102,12 +102,25 @@ def list_devices(native_dir: str | Path) -> list[tuple[str, str, int]]:
 
 class NativeBridge:
     def __init__(self, model_path, native_dir, threads=4, n_gpu_layers=-1, device="auto",
-                 n_ctx=4096, verbose=False, *, adapter_path=None, response_adapter_path=None):
+                 n_ctx=4096, verbose=False, *, adapter_path=None, response_adapter_path=None,
+                 qa_adapter_path=None, event_adapter_path=None):
         if response_adapter_path is not None and adapter_path is None:
             raise ValueError("A response adapter requires a routing adapter")
         if (response_adapter_path is not None
                 and Path(response_adapter_path).resolve() == Path(adapter_path).resolve()):
             raise ValueError("Routing and response adapters must be separate files")
+        if (qa_adapter_path is not None and adapter_path is not None
+                and Path(qa_adapter_path).resolve() == Path(adapter_path).resolve()):
+            raise ValueError("Routing and Q&A adapters must be separate files")
+        if (qa_adapter_path is not None and response_adapter_path is not None
+                and Path(qa_adapter_path).resolve() == Path(response_adapter_path).resolve()):
+            raise ValueError("Response and Q&A adapters must be separate files")
+        if event_adapter_path is not None:
+            event_adapter_path = Path(event_adapter_path).resolve()
+            for label, path in (("Routing", adapter_path), ("Response", response_adapter_path),
+                                ("Q&A", qa_adapter_path)):
+                if path is not None and event_adapter_path == Path(path).resolve():
+                    raise ValueError(f"{label} and event adapters must be separate files")
         self.lib = _library(native_dir)
         self.n_ctx = n_ctx if n_ctx > 0 else 4096
         self.position = 0
@@ -121,9 +134,16 @@ class NativeBridge:
             raise RuntimeError(f"Failed to load Qwen GGUF on {device}")
         self.has_adapter = adapter_path is not None
         self.has_response_adapter = response_adapter_path is not None
+        self.has_qa_adapter = qa_adapter_path is not None
+        self.has_event_adapter = event_adapter_path is not None
         ptr = C.c_void_p
         try:
             self._has_sampler = False
+            self._has_token_logprobs = False
+            if hasattr(self.lib, "router_token_logprobs"):
+                self.lib.router_token_logprobs.argtypes = [ptr, C.POINTER(C.c_int), C.c_int, C.POINTER(C.c_float)]
+                self.lib.router_token_logprobs.restype = C.c_int
+                self._has_token_logprobs = True
             if all(hasattr(self.lib, name) for name in (
                 "router_feedback_sampler_open", "router_feedback_sample", "router_feedback_sampler_close",
             )):
@@ -157,6 +177,23 @@ class NativeBridge:
                 path = Path(response_adapter_path).resolve()
                 if not self.lib.router_load_response_adapter(self.ctx, str(path).encode("utf-8")):
                     raise RuntimeError(f"Could not load the response adapter {path}")
+            for slot, label, path in (("qa", "Q&A", qa_adapter_path), ("event", "event", event_adapter_path)):
+                if path is None:
+                    continue
+                try:
+                    load_adapter = getattr(self.lib, f"router_load_{slot}_adapter")
+                    load_adapter.argtypes = [ptr, C.c_char_p]
+                    load_adapter.restype = C.c_bool
+                    use_adapter = getattr(self.lib, f"router_use_{slot}_adapter")
+                    use_adapter.argtypes = [ptr]
+                    use_adapter.restype = C.c_bool
+                    if not self._has_sampler:
+                        raise AttributeError("Missing feedback sampler symbols")
+                except AttributeError as exc:
+                    raise RuntimeError(f"The {label} adapter requires an updated native bridge") from exc
+                path = Path(path).resolve()
+                if not load_adapter(self.ctx, str(path).encode("utf-8")):
+                    raise RuntimeError(f"Could not load the {label} adapter {path}")
         except BaseException:
             self.close()
             raise
@@ -203,6 +240,106 @@ class NativeBridge:
         self.lib.router_clear(self.ctx)
         self.position = 0
         self.decode(self.tokens(prompt), output=1)
+
+    def token_logprobs(self, token_ids: list[int]) -> list[float]:
+        """Return exact full-vocabulary log-probabilities for the given token IDs at the current state."""
+        if not self.ctx:
+            raise RuntimeError("The native router is closed")
+        if not self._has_token_logprobs:
+            raise RuntimeError("router_token_logprobs requires an updated native bridge")
+        if not token_ids:
+            return []
+        ids = (C.c_int * len(token_ids))(*token_ids)
+        out = (C.c_float * len(token_ids))()
+        if self.lib.router_token_logprobs(self.ctx, ids, len(token_ids), out) != len(token_ids):
+            raise RuntimeError("Could not compute token log-probabilities")
+        return [float(out[i]) for i in range(len(token_ids))]
+
+    def qa(
+        self,
+        prompt,
+        limit=192,
+        *,
+        top_k=40,
+        top_p=0.9,
+        min_p=0.06,
+        temperature=0.4,
+        repeat_penalty=1.08,
+        repeat_last_n=64,
+        seed=0,
+    ) -> tuple[str, int, int]:
+        """Generate a grounded context-Q&A completion using the loaded Q&A LoRA adapter."""
+        if not self.has_qa_adapter:
+            raise RuntimeError("Grounded Q&A requires the Q&A adapter")
+        return self._complete_with_adapter(
+            self.lib.router_use_qa_adapter, "Q&A", prompt, limit, top_k, top_p,
+            min_p, temperature, repeat_penalty, repeat_last_n, seed,
+        )
+
+    def event(
+        self,
+        prompt,
+        limit=192,
+        *,
+        top_k=40,
+        top_p=0.9,
+        min_p=0.06,
+        temperature=0.5,
+        repeat_penalty=1.08,
+        repeat_last_n=64,
+        seed=0,
+    ) -> tuple[str, int, int]:
+        """Generate an event reaction using the loaded event LoRA adapter."""
+        if not self.has_event_adapter:
+            raise RuntimeError("Event reactions require the event adapter")
+        return self._complete_with_adapter(
+            self.lib.router_use_event_adapter, "event", prompt, limit, top_k, top_p,
+            min_p, temperature, repeat_penalty, repeat_last_n, seed,
+        )
+
+    def _complete_with_adapter(
+        self, use_adapter, label, prompt, limit, top_k, top_p, min_p,
+        temperature, repeat_penalty, repeat_last_n, seed,
+    ) -> tuple[str, int, int]:
+        if not self.ctx:
+            raise RuntimeError("The native router is closed")
+        tokens = self.tokens(prompt)
+        prompt_tokens = len(tokens)
+        budget = min(limit, self.n_ctx - prompt_tokens)
+        if budget < 1:
+            raise ValueError(f"No context space for {label} reply")
+        sampler = self.lib.router_feedback_sampler_open(
+            self.ctx, int(top_k), float(top_p), float(min_p), float(temperature),
+            float(repeat_penalty), int(repeat_last_n), int(seed),
+        )
+        if not sampler:
+            raise RuntimeError(f"Could not initialize the {label} sampler")
+        try:
+            if not use_adapter(self.ctx):
+                raise RuntimeError(f"Could not activate the {label} adapter")
+            self.position = 0
+            self.decode(tokens, output=1)
+            pieces = []
+            for _ in range(budget):
+                token = self.lib.router_feedback_sample(self.ctx, sampler)
+                if token < 0:
+                    raise RuntimeError(f"No next token for the {label} reply")
+                if self.lib.router_eog(self.ctx, token):
+                    break
+                pieces.append(self.piece(token))
+                self.decode(np.array([token], np.int32), output=1)
+            return b"".join(pieces).decode("utf-8", "replace"), prompt_tokens, len(pieces)
+        finally:
+            self.position = 0
+            try:
+                self.lib.router_feedback_sampler_close(sampler)
+            finally:
+                if self.has_adapter:
+                    if not self.lib.router_use_adapter(self.ctx, True):
+                        self.close()
+                        raise RuntimeError("Could not restore the routing adapter")
+                else:
+                    self.lib.router_use_adapter(self.ctx, False)
 
     def feedback(
         self,
@@ -314,10 +451,10 @@ class NativeBridge:
             raise RuntimeError("Token piece exceeded buffer")
         return piece.raw[:length]
 
-    def compile(self, tools, policy=None):
+    def compile(self, tools, policy=None, *, triage_mode="v4"):
         if not self.ctx:
             raise RuntimeError("The native router is closed")
-        grammar = compile_grammar(tools, policy).encode("utf-8")
+        grammar = compile_grammar(tools, policy, triage_mode=triage_mode).encode("utf-8")
         if not self.lib.router_compile(self.ctx, grammar):
             raise ValueError("libllama rejected an offered catalog grammar")
         return grammar

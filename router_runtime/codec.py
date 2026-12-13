@@ -17,6 +17,28 @@ SYSTEM = (
     "reply FALLBACK. Examples are illustrations. Do not explain."
 )
 
+TRIAGE_NON_CALLS = frozenset({"ACTION", "CONTEXT", "CHAT", "UNKNOWN"})
+TRIAGE_TOKENS = ("CALL", "ACTION", "CONTEXT", "CHAT", "UNKNOWN")
+TRIAGE_TO_CLASS = {
+    "CALL": "action",
+    "ACTION": "action",
+    "CONTEXT": "closed_qa",
+    "CHAT": "open_qa",
+    "UNKNOWN": "uncertain",
+}
+
+SYSTEM_V5 = (
+    "Route only the latest request. For one explicit offered action with clear required "
+    "arguments, reply CALL <name> or CALL <name> key=value key=value. Sort keys. "
+    "Use JSON quotes for keys and values with spaces or special characters. "
+    "For an explicit action request whose tool is missing, complex, multi-step, or needs "
+    "prior context, reply ACTION. For a factual or status question answerable from live "
+    "ship, system, route, mission, target, suit, event, or logbook context, reply CONTEXT. "
+    "For general knowledge, lore, mechanics, banter, negation, or quoted speech, reply CHAT. "
+    "For ambiguous, underspecified, unavailable, or compound action-and-question requests, "
+    "reply UNKNOWN. Examples are illustrations. Do not explain."
+)
+
 
 def _is_number(value):
     return type(value) is int or (type(value) is float and isfinite(value))
@@ -466,7 +488,7 @@ def _within_limits(value, spec, policy, remaining):
     return type(value) is not float or isfinite(value)
 
 
-def prompt(tools, utterance, neighbors, policy=None):
+def prompt(tools, utterance, neighbors, policy=None, *, triage_mode="v4"):
     lines = []
     offered = schemas(tools)
     for tool in tools:
@@ -490,14 +512,23 @@ def prompt(tools, utterance, neighbors, policy=None):
         if policy is not None and schema is None:
             fields.append("hint-only")
         lines.append(f"{fn['name']}({','.join(fields)}): {description}")
-    system = SYSTEM
-    if policy is not None:
-        system += (
-            " Copy verbatim-str values exactly from the current request, inside JSON quotes."
-            " A reference to an unnamed entity is missing an argument."
-            " Follow relevant lookup mappings for custom wording, including FALLBACK mappings."
-            " Explicit negation, chatter and unavailable actions still require FALLBACK."
-        )
+    if triage_mode == "v5":
+        system = SYSTEM_V5
+        if policy is not None:
+            system += (
+                " Copy verbatim-str values exactly from the current request, inside JSON quotes."
+                " A reference to an unnamed entity is missing an argument."
+                " Follow relevant lookup mappings for custom wording."
+            )
+    else:
+        system = SYSTEM
+        if policy is not None:
+            system += (
+                " Copy verbatim-str values exactly from the current request, inside JSON quotes."
+                " A reference to an unnamed entity is missing an argument."
+                " Follow relevant lookup mappings for custom wording, including FALLBACK mappings."
+                " Explicit negation, chatter and unavailable actions still require FALLBACK."
+            )
     header = f"<|im_start|>system\n{system}\nOffered tools:\n"
     catalog = "\n".join(lines).replace("<|", "<\\u007c").replace("<think>", "<\\u0074hink>")
     content = (user_message(utterance, neighbors) if neighbors else f"Request: {utterance}")
@@ -586,7 +617,7 @@ def read_value(text, pos, spec):
 
 
 def parse(text, offered, policy=None):
-    if text == "FALLBACK":
+    if text == "FALLBACK" or text in TRIAGE_NON_CALLS:
         return None
     match = _CALL.match(text)
     if not match:

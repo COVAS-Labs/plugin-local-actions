@@ -1,6 +1,20 @@
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
+    $files = @('cn-plugin-action-router.py', 'manifest.json', '__init__.py', 'lookup.json', 'requirements.txt')
+    $modelFiles = @('model/freeze.json', 'model/model-q4_k_m.gguf', 'model/router-adapter.gguf',
+        'model/response-adapter.gguf', 'model/granite-embedding-97m-q8_0.gguf')
+    $freeze = Get-Content -LiteralPath 'model/freeze.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($key in @('qa_adapter', 'event_adapter')) {
+        $property = $freeze.PSObject.Properties[$key]
+        if ($null -ne $property) {
+            $modelFiles += "model/$($property.Value)"
+        }
+    }
+    foreach ($file in ($files + $modelFiles)) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing file: $file" }
+    }
+
     $buildDir = if ($env:CMAKE_BUILD_DIR) {
         $env:CMAKE_BUILD_DIR
     } elseif ($env:LLAMA_PREBUILT_DIR) {
@@ -30,13 +44,7 @@ try {
     & cmake --install $buildDir --config Release
     if ($LASTEXITCODE -ne 0) { throw "CMake install failed ($LASTEXITCODE)" }
 
-    $files = @('cn-plugin-action-router.py', 'manifest.json', '__init__.py', 'lookup.json', 'requirements.txt')
-    $modelFiles = @('model/freeze.json', 'model/model-q4_k_m.gguf', 'model/router-adapter.gguf',
-        'model/response-adapter.gguf', 'model/granite-embedding-97m-q8_0.gguf')
     $directories = @('router_runtime', 'native')
-    foreach ($file in ($files + $modelFiles)) {
-        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing file: $file" }
-    }
     foreach ($directory in $directories) {
         if (-not (Test-Path -LiteralPath $directory -PathType Container)) { throw "Missing directory: $directory" }
     }

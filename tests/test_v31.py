@@ -161,27 +161,44 @@ def test_neighbor_threshold_protects_shortlist_and_prompt(runtime):
 
 def test_frozen_release_assets(monkeypatch, tmp_path):
     freeze = json.loads((ROOT / "model/freeze.json").read_text())
-    assert freeze["version"] == "top2-dsl-v4-universal-q4-lora"
-    assert [freeze[key] for key in ("min_confidence", "c_open", "max_open_tokens",
+    assert freeze["version"] == "top2-dsl-v5-triage-q4-lora"
+    assert freeze["triage_mode"] == "v5"
+    assert [freeze[key] for key in ("min_confidence", "action_min_confidence",
+                                    "closed_qa_min_confidence", "open_qa_min_confidence",
+                                    "c_open", "max_open_tokens",
                                     "require_verbatim", "min_neighbor_sim", "max_string_len")] == [
-        0.82, -0.45, 64, True, 0.82, 160,
+        0.82, 0.5, 0.7, 0.7, -0.45, 64, True, 0.82, 160,
     ]
     assert freeze["blocked_open_tools"] == ["textMessage", "generate_overlay_ui"]
     assert freeze["model_filename"] == "qwen35-0.8b-base-q4_k_m.gguf"
-    assert freeze["router_adapter_filename"] == "router-adapter-v4-f16.gguf"
+    assert freeze["router_adapter_filename"] == "router-adapter-v5-f16.gguf"
     assert freeze["router_adapter"] == "router-adapter.gguf"
+    assert freeze["router_adapter_source"] == "lucaelin/qwen35-0.8b-action-router-gguf"
+    assert freeze["router_adapter_revision"] == "a672c163a3074031480372154e3bb47c70794321"
     assert freeze["response_adapter_filename"] == "qwen35-toolresponse-r3-epoch-1-f16.gguf"
     assert freeze["response_adapter"] == "response-adapter.gguf"
     assert freeze["response_adapter_source"] == "lucaelin/qwen35-0.8b-action-router-gguf"
     assert freeze["response_adapter_revision"] == "db19329df51aa68b882765d38c5335a291783917"
+    assert freeze["qa_adapter_filename"] == "qwen35-context-qa-r1-epoch-2-f16.gguf"
+    assert freeze["qa_adapter"] == "qa-adapter.gguf"
+    assert freeze["qa_adapter_source"] == "lucaelin/qwen35-0.8b-action-router-gguf"
+    assert freeze["qa_adapter_revision"] == "a672c163a3074031480372154e3bb47c70794321"
+    assert freeze["event_adapter_filename"] == "qwen35-event-reactions-r1-epoch-2-f16.gguf"
+    assert freeze["event_adapter"] == "event-adapter.gguf"
+    assert freeze["event_adapter_source"] == "lucaelin/qwen35-0.8b-action-router-gguf"
+    assert freeze["event_adapter_revision"] == "a672c163a3074031480372154e3bb47c70794321"
     assert freeze["model_sha256"] == "9d9375eab4aa9d89aedfaf2a26304e86712425948b8448af45314764686052ce"
-    assert freeze["router_adapter_sha256"] == "bc0119d109e05735e7a55b3098edf2121ff97a2cf2cbaf5eba868d55a2c41fa1"
+    assert freeze["router_adapter_sha256"] == "24fbd4bbb7ddf881c9633b5e7cd8e630f283f89815a7ef9c4a777a3241c41968"
     assert freeze["response_adapter_sha256"] == "728c5cd917643bcc7c8dbefa4eea518af65ac42df136c6fb77f4f3240c371dea"
+    assert freeze["qa_adapter_sha256"] == "85877416a93b28e36aa447001e09cb592ebaeed2f4ac76fc82e9df830ea189c8"
+    assert freeze["event_adapter_sha256"] == "d5b32028c4887873b5d856b5166eba0932d6f16a9813546232d46108258ebf78"
     assert freeze["embedder_sha256"] == "25155b89638e501ac33495fa278d551d7545e1e2f62722a499bba1f064c080f2"
     monkeypatch.syspath_prepend(str(ROOT / "scripts"))
     verify = import_module("stage_local_assets").verify
     for key, filename in (("model", "model-q4_k_m.gguf"), ("router_adapter", freeze["router_adapter"]),
                           ("response_adapter", freeze["response_adapter"]),
+                          ("qa_adapter", freeze["qa_adapter"]),
+                          ("event_adapter", freeze["event_adapter"]),
                           ("embedder", freeze["embedder"])):
         path = ROOT / "model" / filename
         if path.is_file():

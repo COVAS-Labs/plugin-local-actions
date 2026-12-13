@@ -239,8 +239,17 @@ class GateV3:
 
     def abort_checker(self, piece, samples):
         first = len(samples) == 1
-        if first and piece and b"FALLBACK".startswith(piece):
-            return "token0_fallback"
+        if first and piece:
+            if b"FALLBACK".startswith(piece):
+                return "token0_fallback"
+            if piece == b"ACTION":
+                return "token0_action"
+            if piece == b"CONTEXT":
+                return "token0_context"
+            if piece == b"CHAT":
+                return "token0_chat"
+            if piece == b"UNKNOWN":
+                return "token0_unknown"
         lp = samples[-1].raw_logprob
         roles = self.tracker.feed(piece)
         if first and self.tracker.prefix.startswith(b"C"):

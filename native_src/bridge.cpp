@@ -24,6 +24,8 @@ struct Router {
     llama_context *context = nullptr;
     llama_adapter_lora *routing_adapter = nullptr;
     llama_adapter_lora *response_adapter = nullptr;
+    llama_adapter_lora *qa_adapter = nullptr;
+    llama_adapter_lora *event_adapter = nullptr;
     llama_batch batch = {};
     int n_ctx = 0;
 
@@ -187,7 +189,7 @@ ROUTER_API bool router_use_adapter(Router *router, bool enabled) {
 
 ROUTER_API bool router_load_adapter(Router *router, const char *path) {
     if (router->routing_adapter) return false;
-    // The model owns both adapters and frees them after the context is destroyed.
+    // The model owns the adapters and frees them after the context is destroyed.
     router->routing_adapter = llama_adapter_lora_init(router->model, path);
     return router_use_adapter(router, true);
 }
@@ -200,6 +202,26 @@ ROUTER_API bool router_load_response_adapter(Router *router, const char *path) {
 
 ROUTER_API bool router_use_response_adapter(Router *router) {
     return router->response_adapter && select_adapter(router, router->response_adapter);
+}
+
+ROUTER_API bool router_load_qa_adapter(Router *router, const char *path) {
+    if (router->qa_adapter) return false;
+    router->qa_adapter = llama_adapter_lora_init(router->model, path);
+    return router->qa_adapter != nullptr;
+}
+
+ROUTER_API bool router_use_qa_adapter(Router *router) {
+    return router->qa_adapter && select_adapter(router, router->qa_adapter);
+}
+
+ROUTER_API bool router_load_event_adapter(Router *router, const char *path) {
+    if (router->event_adapter) return false;
+    router->event_adapter = llama_adapter_lora_init(router->model, path);
+    return router->event_adapter != nullptr;
+}
+
+ROUTER_API bool router_use_event_adapter(Router *router) {
+    return router->event_adapter && select_adapter(router, router->event_adapter);
 }
 
 ROUTER_API int router_tokenize(Router *router, const char *text, int length, int *tokens, int capacity) {
@@ -242,6 +264,35 @@ ROUTER_API int router_greedy(Router *router) {
     const auto n = llama_vocab_n_tokens(llama_model_get_vocab(router->model));
     const auto *best = std::max_element(logits, logits + n);
     return std::isfinite(*best) ? static_cast<int>(best - logits) : -1;
+}
+
+ROUTER_API int router_token_logprobs(Router *router, const int *token_ids, int count, float *out_logprobs) {
+    if (!router || !token_ids || !out_logprobs || count <= 0) return -1;
+    const float *logits = llama_get_logits_ith(router->context, -1);
+    if (!logits) return -1;
+    const int n = llama_vocab_n_tokens(llama_model_get_vocab(router->model));
+    const float best = *std::max_element(logits, logits + n);
+    if (!std::isfinite(best)) return -1;
+    double total = 0.0;
+    for (int i = 0; i < n; ++i) {
+        total += std::exp(static_cast<double>(logits[i] - best));
+    }
+    const double lse = static_cast<double>(best) + std::log(total);
+    for (int i = 0; i < count; ++i) {
+        const int tid = token_ids[i];
+        out_logprobs[i] = (tid >= 0 && tid < n) ? static_cast<float>(static_cast<double>(logits[tid]) - lse) : -INFINITY;
+    }
+    return count;
+}
+
+ROUTER_API int router_logits(Router *router, float *out, int capacity) {
+    if (!router || !out) return -1;
+    const float *logits = llama_get_logits_ith(router->context, -1);
+    if (!logits) return -1;
+    const int n = llama_vocab_n_tokens(llama_model_get_vocab(router->model));
+    if (capacity < n) return -1;
+    std::memcpy(out, logits, static_cast<size_t>(n) * sizeof(float));
+    return n;
 }
 
 ROUTER_API llama_sampler *router_feedback_sampler_open(

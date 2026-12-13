@@ -294,19 +294,22 @@ class Compiler:
         return self.rule([f"{literal(name)} {args}"]) if args else self.rule([literal(name)])
 
 
-def compile_grammar(tools, policy=None):
-    return _compile_offered(schemas(tools), policy)
+def compile_grammar(tools, policy=None, *, triage_mode="v4"):
+    return _compile_offered(schemas(tools), policy, triage_mode=triage_mode)
 
 
-def _compile(catalog, policy=None):
-    return _compile_offered(json.loads(catalog), policy)
+def _compile(catalog, policy=None, *, triage_mode="v4"):
+    return _compile_offered(json.loads(catalog), policy, triage_mode=triage_mode)
 
 
-def _compile_offered(offered, policy):
+def _compile_offered(offered, policy, *, triage_mode="v4"):
     compiler = Compiler()
     alternatives = [rule for name, schema in sorted(offered.items())
                     if (rule := compiler.tool(name, schema, policy))]
-    root = 'root ::= "FALLBACK"'
+    if triage_mode == "v5":
+        root = 'root ::= "ACTION" | "CONTEXT" | "CHAT" | "UNKNOWN"'
+    else:
+        root = 'root ::= "FALLBACK"'
     if alternatives:
         root += ' | "CALL " ( ' + " | ".join(alternatives) + " )"
     return "\n".join([root, *compiler.rules]) + "\n"

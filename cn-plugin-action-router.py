@@ -64,7 +64,8 @@ PLUGIN_DIR = Path(__file__).absolute().parent
 if __package__:
     from .router_runtime.codec import _permits_open_text, schemas as tool_schemas
     from .router_runtime.engine import (
-        ActionRouter, DEFAULT_EMBEDDER, MODEL_FILE, RESPONSE_ADAPTER_FILE, ROUTER_ADAPTER_FILE,
+        ActionRouter, DEFAULT_EMBEDDER, EVENT_ADAPTER_FILE, MODEL_FILE, QA_ADAPTER_FILE,
+        RESPONSE_ADAPTER_FILE, ROUTER_ADAPTER_FILE,
     )
     from .router_runtime.head import DEFAULT_MIN_CONFIDENCE
     from .router_runtime.local_chat import (
@@ -79,7 +80,8 @@ else:
     try:
         from router_runtime.codec import _permits_open_text, schemas as tool_schemas
         from router_runtime.engine import (
-            ActionRouter, DEFAULT_EMBEDDER, MODEL_FILE, RESPONSE_ADAPTER_FILE, ROUTER_ADAPTER_FILE,
+            ActionRouter, DEFAULT_EMBEDDER, EVENT_ADAPTER_FILE, MODEL_FILE, QA_ADAPTER_FILE,
+            RESPONSE_ADAPTER_FILE, ROUTER_ADAPTER_FILE,
         )
         from router_runtime.head import DEFAULT_MIN_CONFIDENCE
         from router_runtime.local_chat import (
@@ -103,6 +105,11 @@ FALLBACK_LLM_REASONING_EFFORTS = (
     ("high", "High"),
     ("xhigh", "Extra high"),
 )
+LOCAL_CLOSED_QA_SETTING = (
+    "local_closed_qa",
+    "Closed Q&A — let the small model answer factual status/context questions locally using compressed context RAG (recommended when Q&A adapter is installed)",
+    False,
+)
 LOCAL_TASK_SETTINGS = (
     (
         "local_simple_tool_calls",
@@ -124,9 +131,10 @@ LOCAL_TASK_SETTINGS = (
         "Chat responses — let the small model respond to complex queries or chat (not recommended)",
         False,
     ),
+    LOCAL_CLOSED_QA_SETTING,
     (
         "local_event_reactions",
-        "Event reactions — let the small model respond to events happening within the game (not recommended)",
+        "Event reactions — let the small model react in character to important in-game, external, and quest events (recommended when event adapter is installed)",
         False,
     ),
     (
@@ -135,7 +143,7 @@ LOCAL_TASK_SETTINGS = (
         False,
     ),
 )
-ADAPTER_FILES = (ROUTER_ADAPTER_FILE, RESPONSE_ADAPTER_FILE)
+ADAPTER_FILES = (ROUTER_ADAPTER_FILE, RESPONSE_ADAPTER_FILE, QA_ADAPTER_FILE, EVENT_ADAPTER_FILE)
 DEFAULT_THREADS = max(1, (os.cpu_count() or 4) // 2)
 
 
@@ -156,7 +164,9 @@ def _fallback_tool_choice(result: Any, original_tool_choice: Any, offered_names:
             confident_tool = decision["name"]
     if isinstance(confident_tool, str) and confident_tool in offered_names:
         return {"type": "function", "function": {"name": confident_tool}}
-    if getattr(result, "confident_call", False):
+    if getattr(result, "confident_call", False) or (
+        getattr(result, "kind", None) == "fallback" and getattr(result, "triage_class", None) == "action"
+    ):
         return "required"
     return original_tool_choice
 
@@ -335,6 +345,8 @@ class ActionRouterLLMModel(LLMModel):
         self.local_complex_tool_calls = _bool_setting(settings, "local_complex_tool_calls", False)
         self.local_action_responses = _bool_setting(settings, "local_action_responses", True)
         self.local_chat_responses = _bool_setting(settings, "local_chat_responses", False)
+        closed_qa_key, _, closed_qa_default = LOCAL_CLOSED_QA_SETTING
+        self.local_closed_qa = _bool_setting(settings, closed_qa_key, closed_qa_default)
         self.local_event_reactions = _bool_setting(settings, "local_event_reactions", False)
         self.local_memory_creation = _bool_setting(settings, "local_memory_creation", False)
         self.fallback_llm_enabled = _bool_setting(settings, "fallback_llm_enabled", False)
@@ -511,6 +523,25 @@ class ActionRouterLLMModel(LLMModel):
             return text, None, self._usage(started_at, text, prompt_tokens, output_tokens)
         raise LLMError("Action Router local complex tool generation returned an empty response")
 
+    def _run_closed_qa(
+        self, router: ActionRouter, messages: List[dict], tools: List[dict],
+        tool_choice: Any, started_at: float,
+    ) -> tuple[str | None, List[Any] | None, ModelUsageStats]:
+        try:
+            retrieval = router.retrieve_context(messages)
+            if (self.local_closed_qa or self.local_chat_responses) and (
+                retrieval.pred_answerable or not self._has_fallback_llm()
+            ):
+                response, prompt_tokens, output_tokens, _ = router.answer_context_qa(messages, retrieval)
+                if not isinstance(response, str) or not response.strip():
+                    raise ValueError("Grounded Q&A returned an empty response")
+                return response, None, self._usage(started_at, response, prompt_tokens, output_tokens)
+        except Exception as exc:
+            log("debug", f"Action Router grounded Q&A failed: {exc}")
+            if not self._has_fallback_llm():
+                raise LLMError(f"Action Router grounded Q&A failed: {exc}", exc) from exc
+        return self._fallback_or_dismiss(messages, tools, tool_choice)
+
     def generate(
         self,
         messages: List[dict],
@@ -577,10 +608,11 @@ class ActionRouterLLMModel(LLMModel):
             return self._run_local_complex_tool(messages, forced_tools or tools, utterance, started_at)
 
         # 6. Short-circuit if all local user-utterance categories are disabled
-        if not (self.local_simple_tool_calls or self.local_complex_tool_calls or self.local_chat_responses):
+        if not (self.local_simple_tool_calls or self.local_complex_tool_calls
+                or self.local_chat_responses or self.local_closed_qa):
             return self._fallback_or_dismiss(messages, tools, tool_choice)
 
-        # 7. Run local V4 Typed-DSL router
+        # 7. Run the local Typed-DSL router.
         try:
             router = self._get_router()
             result = router.predict(tools, utterance)
@@ -603,6 +635,21 @@ class ActionRouterLLMModel(LLMModel):
                     self._fallback_call_ids.pop(call_id, None)
             usage = self._usage(started_at, result.completion, result.prompt_tokens, result.output_tokens)
             return None, [call], usage
+
+        if result.kind == "fallback" and getattr(router, "triage_mode", "v4") == "v5":
+            triage_class = result.triage_class
+            if triage_class == "action":
+                fallback_choice = _fallback_tool_choice(result, tool_choice, offered_names)
+                return self._fallback_or_dismiss(messages, tools, fallback_choice)
+            if tool_choice == "required":
+                return self._fallback_or_dismiss(messages, tools, tool_choice)
+            if triage_class == "closed_qa":
+                return self._run_closed_qa(router, messages, tools, tool_choice, started_at)
+            if self.local_chat_responses and (
+                triage_class == "open_qa" or not self._has_fallback_llm()
+            ):
+                return self._run_local_text("chat", messages, started_at)
+            return self._fallback_or_dismiss(messages, tools, tool_choice)
 
         if getattr(result, "confident_non_call", False):
             log("debug", f"Action Router classified non-call (stage={result.stage}, confidence={getattr(result, 'confidence', 0.0):.3f})")
@@ -648,7 +695,13 @@ class ActionRouterPlugin(PluginBase):
             if name.startswith("Vulkan")
         )
         runtime_fields: list[SettingsElement] = []
-        model_files = _discover_model_files(PLUGIN_DIR / "model")
+        model_dir = PLUGIN_DIR / "model"
+        model_files = _discover_model_files(model_dir)
+        try:
+            freeze = json.loads((model_dir / "freeze.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            freeze = {}
+        show_closed_qa = isinstance(freeze, dict) and freeze.get("triage_mode") == "v5"
         if len(model_files) > 1:
             runtime_fields.append(
                 _select_setting("model_file", "Model file", MODEL_FILE, [
@@ -688,6 +741,7 @@ class ActionRouterPlugin(PluginBase):
                     readonly=False, placeholder=None, default_value=default,
                 )
                 for key, label, default in LOCAL_TASK_SETTINGS
+                if show_closed_qa or key != LOCAL_CLOSED_QA_SETTING[0]
             ]),
             SettingsGrid(key="fallback_llm", label="Fallback LLM (OpenAI-compatible)", fields=[
                 ToggleSetting(

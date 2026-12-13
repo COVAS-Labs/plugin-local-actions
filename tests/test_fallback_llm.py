@@ -118,6 +118,7 @@ def test_settings_expose_six_categories_in_order_and_no_hardcoded_responses(entr
         ("local_complex_tool_calls", False),
         ("local_action_responses", True),
         ("local_chat_responses", False),
+        ("local_closed_qa", False),
         ("local_event_reactions", False),
         ("local_memory_creation", False),
     ]

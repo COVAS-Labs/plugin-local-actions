@@ -17,6 +17,26 @@ SYNTHETIC_PREFIXES = (
     "[Quest sound]",
 )
 
+QA_SYSTEM_INSTRUCTION = (
+    "Answer the commander's question using ONLY the provided context passages below. "
+    "Respond concisely in character as plain spoken text in the configured language ready for text-to-speech. "
+    "Never use Markdown, bullet lists, commas in numbers, raw unit abbreviations (say light years, light seconds, "
+    "tonnes, credits, percent), or stage directions. Never refer to Elite Dangerous as a game or claim to have "
+    "executed actions. If any requested information is missing or unavailable in the context, state what is known "
+    "and honestly admit what is unavailable in character without guessing. If the commander's premise contradicts "
+    "the context, correct it gently or in character using the context."
+)
+
+EVENT_SYSTEM_INSTRUCTION = (
+    "React concisely in character as plain spoken text in the configured language ready for text-to-speech. "
+    "React ONLY to the pending IMPORTANT game event(s) (or latest external or quest event), using earlier events "
+    "and status only as background context. Respond in one brief sentence (at most two for multiple alerts). "
+    "Never use Markdown, bullet lists, commas in numbers, raw unit abbreviations (say light years, light seconds, "
+    "tonnes, credits, percent, gees), stage directions, or bracketed event tags. Never refer to Elite Dangerous "
+    "as a game, ask follow-up questions, repeat your previous remark, or claim to have executed ship actions. "
+    "Stay strictly grounded in the provided event and status details without inventing facts."
+)
+
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 _TOOL_CALL_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL)
 _FUNCTION_RE = re.compile(r"<function=([^>\s]+)>\s*(.*?)\s*</function>", re.DOTALL)
@@ -73,13 +93,13 @@ def _trim_start(text: str, max_chars: int) -> str:
     return "..." + text[-(max_chars - 3) :].lstrip()
 
 
-def _extract_system(messages: list[dict[str, Any]], max_chars: int) -> str:
-    parts = [
+def _extract_system(messages: list[dict[str, Any]], max_chars: int | None = None) -> str:
+    system = "\n\n".join(
         text
         for message in messages
         if message.get("role") == "system" and (text := content_text(message).strip())
-    ]
-    return _trim_end("\n\n".join(parts), max_chars) if parts else ""
+    )
+    return system if max_chars is None else _trim_end(system, max_chars)
 
 
 def _extract_status(messages: list[dict[str, Any]], max_chars: int) -> str:
@@ -158,6 +178,39 @@ def _render_qwen_chat(system_text: str, turns: list[tuple[str, str]]) -> str:
     return "".join(parts)
 
 
+def latest_qa_question(messages: list[dict[str, Any]]) -> tuple[int, str] | None:
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if message.get("role") == "user" and (text := content_text(message).strip()):
+            if not (is_status_message(text) or is_synthetic_event(text)):
+                return index, text
+    return None
+
+
+def grounded_qa_prompt(
+    messages: list[dict[str, Any]], context_passages: list[str], *, max_chars: int = 4000,
+) -> str:
+    """Render the context-QA R1 template with a character budget for retrieved passages."""
+    latest = latest_qa_question(messages)
+    question = latest[1] if latest is not None else ""
+    system = _extract_system(messages)
+    remaining = max_chars
+    passages = []
+    for passage in context_passages:
+        passage = passage.strip()
+        cost = len(passage) + (2 if passages else 0)
+        if passage and cost <= remaining:
+            passages.append(passage)
+            remaining -= cost
+    system_block = "\n\n".join(part for part in (system, QA_SYSTEM_INSTRUCTION) if part)
+    context = "\n\n".join(passages) or "(no relevant context found)"
+    return (
+        f"<|im_start|>system\n{system_block}<|im_end|>\n"
+        f"<|im_start|>user\nContext:\n{context}\n\nQuestion: {question}<|im_end|>\n"
+        "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+    )
+
+
 def chat_prompt(messages: list[dict[str, Any]], *, max_chars: int = 4000) -> str:
     system = _extract_system(messages, min(1600, max_chars // 2))
     status = _extract_status(messages, min(900, max_chars // 4))
@@ -179,11 +232,7 @@ def chat_prompt(messages: list[dict[str, Any]], *, max_chars: int = 4000) -> str
 def event_prompt(messages: list[dict[str, Any]], *, max_chars: int = 3600) -> str:
     system = _extract_system(messages, min(1500, max_chars // 2))
     status = _extract_status(messages, min(800, max_chars // 4))
-    instruction = (
-        "React briefly in character as plain spoken text ready for text-to-speech to the latest game event. "
-        "Do not use Markdown or claim to have executed any actions."
-    )
-    sys_parts = [part for part in (system, instruction) if part]
+    sys_parts = [part for part in (system, EVENT_SYSTEM_INSTRUCTION) if part]
     if status:
         sys_parts.append(f"Current status:\n{status}")
     system_block = "\n\n".join(sys_parts)
