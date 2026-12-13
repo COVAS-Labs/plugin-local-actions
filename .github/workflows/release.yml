@@ -30,7 +30,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends glslc libvulkan-dev spirv-headers cmake ninja-build zip
+          sudo apt-get install -y --no-install-recommends glslc libvulkan-dev spirv-headers cmake ninja-build
 
       - name: Install Windows Vulkan SDK
         if: runner.os == 'Windows'
@@ -81,14 +81,13 @@ jobs:
                    freeze["embedder"], freeze["embedder_sha256"]),
               ]
               for key in ("qa_adapter", "event_adapter"):
-                  if key in freeze:
-                      sources.append((
-                          freeze.get(f"{key}_source") or repo,
-                          freeze.get(f"{key}_revision") or revision,
-                          freeze[f"{key}_filename"],
-                          freeze[key],
-                          freeze[f"{key}_sha256"],
-                      ))
+                  sources.append((
+                      freeze.get(f"{key}_source") or repo,
+                      freeze.get(f"{key}_revision") or revision,
+                      freeze[f"{key}_filename"],
+                      freeze[key],
+                      freeze[f"{key}_sha256"],
+                  ))
               for model_repo, model_revision, filename, destination, expected in sources:
                   source = hf_hub_download(model_repo, filename, revision=model_revision, local_dir=work)
                   with open(source, "rb") as artifact:
@@ -100,25 +99,19 @@ jobs:
 
       - name: Package Linux plugin
         if: runner.os == 'Linux'
-        run: |
-          bash pack.sh
-          sanitized_tag="${GITHUB_REF_NAME//./-}"
-          mv dist/cn-plugin-action-router.zip "dist/cn-plugin-local-actions-${sanitized_tag}-linux.zip"
+        run: bash pack.sh
 
       - name: Package Windows plugin
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           CMAKE_BUILD_DIR: 'D:\b'
-        run: |
-          ./pack.ps1
-          $sanitizedTag = $env:GITHUB_REF_NAME -replace '\.', '-'
-          Rename-Item dist/cn-plugin-action-router.zip "cn-plugin-local-actions-$sanitizedTag-windows.zip"
+        run: ./pack.ps1
 
       - uses: actions/upload-artifact@v4
         with:
-          name: plugin-${{ matrix.platform }}
-          path: dist/*.zip
+          name: cn-plugin-local-actions-${{ github.ref_name }}-${{ matrix.platform }}
+          path: dist/cn-plugin-action-router/
           if-no-files-found: error
 
   release:
@@ -130,9 +123,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: plugin-*
-          merge-multiple: true
+          pattern: cn-plugin-local-actions-*
           path: dist
+      - name: Create release ZIPs
+        working-directory: dist
+        run: |
+          for directory in cn-plugin-local-actions-*/; do
+            (cd "$directory" && zip -r -n .gguf "../${directory%/}.zip" .)
+          done
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*.zip

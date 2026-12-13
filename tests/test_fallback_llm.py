@@ -106,7 +106,7 @@ def _usage(model_name="fallback-model"):
     )
 
 
-def test_settings_expose_six_categories_in_order_and_no_hardcoded_responses(entrypoint):
+def test_settings_expose_seven_categories_in_order_and_no_hardcoded_responses(entrypoint):
     manifest = entrypoint.PluginManifest((PLUGIN_DIR / "manifest.json").read_text())
     plugin = entrypoint.ActionRouterPlugin(manifest)
     grids = {grid["key"]: grid for grid in plugin.model_providers[0]["settings_config"]}
@@ -118,11 +118,19 @@ def test_settings_expose_six_categories_in_order_and_no_hardcoded_responses(entr
         ("local_complex_tool_calls", False),
         ("local_action_responses", True),
         ("local_chat_responses", False),
-        ("local_closed_qa", False),
-        ("local_event_reactions", False),
+        ("local_closed_qa", True),
+        ("local_event_reactions", True),
         ("local_memory_creation", False),
     ]
     assert all(f["type"] == "toggle" for f in task_fields)
+    labels = {field["key"]: field["label"] for field in task_fields}
+    assert labels["local_closed_qa"] == (
+        "Closed Q&A — let the small model answer factual status/context questions locally (recommended)"
+    )
+    assert labels["local_event_reactions"] == (
+        "Event reactions — let the small model react in character to important in-game, external, "
+        "and quest events (recommended)"
+    )
 
     fb_grid = grids["fallback_llm"]
     assert [el["key"] for el in fb_grid["fields"]] == ["fallback_llm_enabled", "fallback_llm_config"]
@@ -141,7 +149,7 @@ def test_settings_expose_six_categories_in_order_and_no_hardcoded_responses(entr
     (MESSAGES, TOOLS, {"type": "function", "function": {"name": "web_search_agent"}}),
 ])
 def test_disabled_categories_dismiss_without_fallback_and_do_not_load_router(make_model, messages, tools, choice):
-    model = make_model()
+    model = make_model(local_event_reactions=False)
     with pytest.raises(LLMError, match=DISMISSED):
         model.generate(messages, tools, choice)
     model._load_router.assert_not_called()
@@ -176,20 +184,29 @@ def test_memory_creation_toggle_routes_locally_or_to_fallback(entrypoint, monkey
     local_model._router.complete_memory.assert_called_once_with(MEMORY_MESSAGES)
 
 
-def test_event_reaction_toggle_routes_locally_or_to_fallback(entrypoint, monkeypatch, make_model):
+@pytest.mark.parametrize("event", [
+    "[IMPORTANT Game Event, now] Low fuel warning.",
+    "[External Event, now] Low fuel warning.",
+    "[Quest dialog] Low fuel warning.",
+    "[Quest sound] Low fuel warning.",
+])
+def test_event_reaction_toggle_routes_locally_or_to_fallback(entrypoint, monkeypatch, make_model, event):
+    messages = [*EVENT_MESSAGES[:-1], {"role": "user", "content": event}]
     fallback = Mock()
     fallback.generate.return_value = ("Fuel reserves critical, Commander.", None, _usage())
     monkeypatch.setattr(entrypoint, "OpenAILLMModel", Mock(return_value=fallback))
 
-    fb_model = make_model(fallback_llm_enabled=True, fallback_llm_model="gpt-4.1-mini")
-    assert fb_model.generate(EVENT_MESSAGES, [])[:2] == ("Fuel reserves critical, Commander.", None)
-    fallback.generate.assert_called_once_with(EVENT_MESSAGES, tools=[], tool_choice=None)
+    fb_model = make_model(
+        local_event_reactions=False, fallback_llm_enabled=True, fallback_llm_model="gpt-4.1-mini",
+    )
+    assert fb_model.generate(messages, [])[:2] == ("Fuel reserves critical, Commander.", None)
+    fallback.generate.assert_called_once_with(messages, tools=[], tool_choice=None)
 
-    local_model = make_model(local_event_reactions=True)
+    local_model = make_model()
     local_model._router = Mock()
     local_model._router.complete_event.return_value = ("Low fuel, Commander.", 22, 6)
-    assert local_model.generate(EVENT_MESSAGES, [])[:2] == ("Low fuel, Commander.", None)
-    local_model._router.complete_event.assert_called_once_with(EVENT_MESSAGES)
+    assert local_model.generate(messages, [])[:2] == ("Low fuel, Commander.", None)
+    local_model._router.complete_event.assert_called_once_with(messages)
 
 
 def test_chat_response_toggle_routes_locally_or_to_fallback(entrypoint, monkeypatch, make_model):
@@ -270,10 +287,10 @@ def test_simple_vs_complex_tool_call_toggles(entrypoint, monkeypatch, make_model
     assert json.loads(calls[0].function.arguments) == {"query": "tritium"}
     assert usage.model_name == "qwen3.5-0.8b-action-router"
 
-    # 3. simple=False, complex=False, chat=False -> never even loads router
+    # 3. All local user-utterance categories disabled -> never loads router
     all_off = make_model(
         local_simple_tool_calls=False, local_complex_tool_calls=False, local_chat_responses=False,
-        fallback_llm_enabled=True, fallback_llm_model="gpt-4.1-mini",
+        local_closed_qa=False, fallback_llm_enabled=True, fallback_llm_model="gpt-4.1-mini",
     )
     assert all_off.generate(MESSAGES, TOOLS)[:2] == (None, [fallback_call])
     all_off._load_router.assert_not_called()

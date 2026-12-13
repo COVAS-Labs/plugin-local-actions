@@ -20,9 +20,9 @@ model in memory via `llama_set_adapters_lora`:
 | Simple tool calls | `local_simple_tool_calls` | `true` (recommended) | Runs the V5 Typed-DSL routing adapter on tools without free-form string arguments (including integers and other high-cardinality non-string values when confident). |
 | Complex tool calls | `local_complex_tool_calls` | `false` (not recommended) | Allows tools with free-form string arguments (text messages, route plotting, web search, memory retrieval) and falls back to the unadapted base model with a compressed tool prompt when V5 abstains or hints. |
 | Action responses | `local_action_responses` | `true` (recommended) | Uses the trained spoken-response adapter (`response-adapter.gguf`) for matched local tool completions (and compressed unadapted generation if no fallback LLM is configured for multi-tool/unmatched results). Follow-ups to fallback-initiated tool calls always route back to the fallback LLM when configured. |
-| Closed Q&A | `local_closed_qa` | `false` (recommended with Q&A adapter) | Uses hybrid Granite 97M section retrieval (`context_rag.py`) and the trained Q&A adapter (`qa-adapter.gguf`) to answer factual status/context questions locally when context is sufficient, escalating uncertain or unanswerable questions to the fallback LLM. |
+| Closed Q&A | `local_closed_qa` | `true` (recommended) | Answers factual status and context questions locally using relevant ship and session information. Uncertain or unanswerable questions go to the fallback LLM if configured. |
 | Chat responses | `local_chat_responses` | `false` (not recommended) | Answers open Q&A and non-action conversation with a compressed prompt on the base model without any adapter. |
-| Event reactions | `local_event_reactions` | `false` (recommended with event adapter) | Reacts to pending `[IMPORTANT ...]` in-game, external, and quest events (no fresh user utterance) using the trained event-reactions adapter (`event-adapter.gguf`, falling back to the base model if absent). |
+| Event reactions | `local_event_reactions` | `true` (recommended) | Reacts in character to pending important in-game, external, and quest events when there is no fresh user utterance. |
 | Memory creation | `local_memory_creation` | `false` (not recommended) | Identified by the `"long-term memory storage"` substring in the system prompt; summarizes events for the ship logbook with a compressed prompt on the base model without any adapter. |
 
 When a category is disabled locally:
@@ -64,7 +64,7 @@ Restart an active conversation after changing provider settings.
 | Tool shortlist size (`shortlist_limit`) | `10` (`0` keeps all offered tools) |
 | Confidence threshold (`min_confidence`) | `0.82` (`0.0`–`1.0`, minimum combined probability for the first token, tool name, and closed argument values) |
 
-The shipped V4 adapter uses offered tool schemas to compile compact calls.
+The shipped V5 adapter uses offered tool schemas to compile compact calls.
 The router supports enums, constants, booleans, nulls, integers, numbers,
 strings, arrays, nested objects, and unions. It uses bare atoms for simple
 closed values and JSON for objects and free text. For example,
@@ -159,18 +159,19 @@ to verify and stage the locally cached Qwen base, routing adapter, response adap
 fetch missing files. Use `--symlink` to link verified local assets during development.
 
 Run `./pack.sh` on Linux or `./pack.ps1` in PowerShell on Windows to build the
-native bridge, bundle the models, and create `dist/cn-plugin-action-router.zip`.
-Use the package for the platform running COVAS:NEXT.
+native bridge, bundle the models, and produce the verified package directory
+`dist/cn-plugin-action-router/`. CI uploads the directory as an Actions artifact
+and creates one ZIP per platform for the GitHub release. Use the package for the
+platform running COVAS:NEXT.
 
-To export the already packed V4 pair under its release filenames, run:
+To export all six pinned GGUFs under their release filenames, run:
 
 ```bash
 uv run --locked python scripts/export_router_assets.py /path/to/output
 ```
 
-The exporter verifies and copies the original Q4_K_M base used for training and
-the matching fused-target F16 LoRA. The release workflow and local staging verify
-all six SHA-256 digests in `model/freeze.json` before installing the Qwen base as
+Each release package contains exactly six GGUFs. The release workflow and local
+staging verify their SHA-256 digests in `model/freeze.json` before installing the Qwen base as
 `model/model-q4_k_m.gguf`, the adapters as `model/router-adapter.gguf`,
 `model/response-adapter.gguf`, `model/qa-adapter.gguf`, and `model/event-adapter.gguf`,
 and the Granite embedder as `model/granite-embedding-97m-q8_0.gguf`.

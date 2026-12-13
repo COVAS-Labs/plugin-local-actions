@@ -113,7 +113,7 @@ def test_feedback_restores_routing_after_activation_failure(bridge):
     assert bridge.position == 0
 
 
-def test_both_adapters_load_on_the_same_native_context(bridge, monkeypatch):
+def test_all_adapters_load_on_the_same_native_context(bridge, monkeypatch):
     from router_runtime import native
 
     lib = bridge.lib
@@ -124,7 +124,8 @@ def test_both_adapters_load_on_the_same_native_context(bridge, monkeypatch):
     monkeypatch.setattr(native, "_library", lambda _: lib)
 
     with native.NativeBridge("model.gguf", ".", adapter_path="router.gguf",
-                             response_adapter_path="response.gguf") as configured:
+                             response_adapter_path="response.gguf", qa_adapter_path="qa.gguf",
+                             event_adapter_path="event.gguf") as configured:
         assert configured.ctx is bridge.ctx
         assert configured.has_adapter and configured.has_response_adapter
 
@@ -133,6 +134,8 @@ def test_both_adapters_load_on_the_same_native_context(bridge, monkeypatch):
     lib.router_load_response_adapter.assert_called_once_with(
         bridge.ctx, str(Path("response.gguf").resolve()).encode(),
     )
+    lib.router_load_qa_adapter.assert_called_once_with(bridge.ctx, str(Path("qa.gguf").resolve()).encode())
+    lib.router_load_event_adapter.assert_called_once_with(bridge.ctx, str(Path("event.gguf").resolve()).encode())
     lib.router_use_response_adapter.assert_not_called()
 
 
@@ -148,10 +151,12 @@ def test_feedback_with_old_bridge_fails_before_switching_adapters(bridge, monkey
 
     with pytest.raises(RuntimeError, match="requires an updated native bridge"):
         native.NativeBridge("model.gguf", ".", adapter_path="router.gguf",
-                            response_adapter_path="response.gguf")
+                            response_adapter_path="response.gguf", qa_adapter_path="qa.gguf",
+                            event_adapter_path="event.gguf")
     lib.router_close.assert_called_once_with(bridge.ctx)
 
-    with native.NativeBridge("model.gguf", ".", adapter_path="router.gguf") as old_bridge:
+    with native.NativeBridge("model.gguf", ".", adapter_path="router.gguf",
+                             qa_adapter_path="qa.gguf", event_adapter_path="event.gguf") as old_bridge:
         assert old_bridge.has_adapter and not old_bridge.has_response_adapter
         with pytest.raises(RuntimeError, match="requires the response adapter"):
             old_bridge.feedback("Tool result")

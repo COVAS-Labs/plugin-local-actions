@@ -4,7 +4,6 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from zipfile import ZipFile
 
 import pytest
 
@@ -12,6 +11,7 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 ROUTER = "router-adapter.gguf"
 QA = "qa-adapter.gguf"
+EVENT = "event-adapter.gguf"
 
 
 def write(path, contents):
@@ -21,47 +21,35 @@ def write(path, contents):
 
 @pytest.fixture
 def release(tmp_path):
-    def create(*, with_qa):
-        plugin = tmp_path / "plugin-action-router"
-        model = plugin / "model"
-        cache = tmp_path / "experiments/.local"
-        artifacts = tmp_path / ".local/artifacts"
-        qa_cache = artifacts / "qwen35-context-qa/r1-r16-lr6e5/epoch-2.gguf"
-        embedder_filename = "granite-embedding-97M-multilingual-r2-Q8_0.gguf"
-        sources = {
-            "model": ("model-q4_k_m.gguf", cache / "qwen35-router/pretrained-q4_k_m.gguf", b"base"),
-            "router_adapter": (ROUTER, cache / "qwen35-v4-universal/adapter-f16.gguf", b"v4 router"),
-            "response_adapter": (
-                "response-adapter.gguf",
-                artifacts / "qwen35-toolresponse/r3-r16-lr6e5/epoch-1.gguf",
-                b"response",
-            ),
-            "embedder": (
-                "granite-embedding-97m-q8_0.gguf",
-                cache / "models/granite-97m-multilingual-r2-gguf" / embedder_filename,
-                b"embedder",
-            ),
-        }
-        write(qa_cache, b"qa")
-        if with_qa:
-            write(sources["router_adapter"][1], b"v4 router")
-            sources["router_adapter"] = (ROUTER, model / ROUTER, b"v5 router")
-            sources["qa_adapter"] = (QA, qa_cache, b"qa")
-
-        freeze = {"embedder_filename": embedder_filename}
-        assets = {}
-        for key, (filename, source, contents) in sources.items():
-            write(source, contents)
-            assets[filename] = contents
-            freeze[f"{key}_sha256"] = hashlib.sha256(contents).hexdigest()
-            if key != "model":
-                freeze[key] = filename
-        write(model / "freeze.json", json.dumps(freeze).encode("utf-8"))
-        for script in ("stage_local_assets.py", "verify_package.py"):
-            write(plugin / "scripts" / script, (SCRIPTS / script).read_bytes())
-        return plugin, qa_cache, assets
-
-    return create
+    plugin = tmp_path / "plugin-action-router"
+    model = plugin / "model"
+    cache = tmp_path / "experiments/.local"
+    artifacts = tmp_path / ".local/artifacts"
+    sources = {
+        "model": ("model-q4_k_m.gguf", cache / "qwen35-router/pretrained-q4_k_m.gguf", b"base"),
+        "router_adapter": (ROUTER, artifacts / "qwen35-v5-triage/v5-r16-b8-w14/epoch-1.gguf", b"v5 router"),
+        "response_adapter": (
+            "response-adapter.gguf", artifacts / "qwen35-toolresponse/r3-r16-lr6e5/epoch-1.gguf", b"response",
+        ),
+        "qa_adapter": (QA, artifacts / "qwen35-context-qa/r1-r16-lr6e5/epoch-2.gguf", b"qa"),
+        "event_adapter": (EVENT, artifacts / "qwen35-event-reactions/r1-r16-lr6e5/epoch-2.gguf", b"event"),
+        "embedder": (
+            "granite-embedding-97m-q8_0.gguf",
+            cache / "models/granite-97m-multilingual-r2-gguf/granite-embedding-97M-multilingual-r2-Q8_0.gguf",
+            b"embedder",
+        ),
+    }
+    freeze = {"triage_mode": "v5"}
+    for key, (filename, source, contents) in sources.items():
+        write(source, contents)
+        freeze[f"{key}_sha256"] = hashlib.sha256(contents).hexdigest()
+        freeze[f"{key}_filename"] = source.name if key == "embedder" else f"{key}-upstream.gguf"
+        if key != "model":
+            freeze[key] = filename
+    write(model / "freeze.json", json.dumps(freeze).encode("utf-8"))
+    for script in ("stage_local_assets.py", "verify_package.py", "export_router_assets.py"):
+        write(plugin / "scripts" / script, (SCRIPTS / script).read_bytes())
+    return plugin, sources
 
 
 def run_script(plugin, script, *args):
@@ -72,13 +60,12 @@ def run_script(plugin, script, *args):
     )
 
 
-def archive_assets(plugin, assets):
-    archive_path = plugin / "test.zip"
-    with ZipFile(archive_path, "w") as archive:
-        archive.write(plugin / "model/freeze.json", "model/freeze.json")
-        for filename, contents in assets.items():
-            archive.writestr(f"model/{filename}", contents)
-    return archive_path
+def package_assets(plugin, assets):
+    package = plugin / "dist/cn-plugin-action-router"
+    write(package / "model/freeze.json", (plugin / "model/freeze.json").read_bytes())
+    for filename, contents in assets.items():
+        write(package / "model" / filename, contents)
+    return package
 
 
 def assert_staged(plugin, assets):
@@ -86,67 +73,72 @@ def assert_staged(plugin, assets):
     assert {path.name: path.read_bytes() for path in model.glob("*.gguf")} == assets
 
 
-def test_v4_stages_and_verifies_only_core_assets(release):
-    plugin, qa_cache, assets = release(with_qa=False)
-    staged = run_script(plugin, "stage_local_assets.py", "--qa-adapter", qa_cache)
-    assert staged.returncode == 0, staged.stderr
-    assert_staged(plugin, assets)
-
-    archive = archive_assets(plugin, assets)
-    verified = run_script(plugin, "verify_package.py", archive)
-    assert verified.returncode == 0, verified.stderr
-    assert "all 4 packaged GGUFs" in verified.stdout
-
-    with ZipFile(archive, "a") as package:
-        package.writestr(f"model/{QA}", b"qa")
-    rejected = run_script(plugin, "verify_package.py", archive)
-    assert rejected.returncode == 1
-    assert "unexpected GGUF entries" in rejected.stderr
-    assert f"model/{QA}" in rejected.stderr
-
-
-@pytest.mark.parametrize("qa_source", ["cache", "explicit", "staged"])
-def test_v5_stages_and_verifies_all_assets(release, qa_source):
-    plugin, qa_cache, assets = release(with_qa=True)
+@pytest.mark.parametrize("source_type", ["cache", "explicit", "staged"])
+def test_staging_and_packaging_require_all_six_assets(release, source_type):
+    plugin, sources = release
     args = []
-    if qa_source == "explicit":
-        explicit_path = qa_cache.with_name("explicit.gguf")
-        shutil.move(qa_cache, explicit_path)
-        args = ["--qa-adapter", explicit_path]
-    elif qa_source == "staged":
-        shutil.move(qa_cache, plugin / "model" / QA)
+    for key in ("qa_adapter", "event_adapter"):
+        filename, cache, _ = sources[key]
+        if source_type == "explicit":
+            explicit_path = cache.with_name("explicit.gguf")
+            shutil.move(cache, explicit_path)
+            args.extend((f"--{key.replace('_', '-')}", explicit_path))
+        elif source_type == "staged":
+            shutil.move(cache, plugin / "model" / filename)
 
     staged = run_script(plugin, "stage_local_assets.py", *args)
     assert staged.returncode == 0, staged.stderr
+    assets = {filename: contents for filename, _, contents in sources.values()}
     assert_staged(plugin, assets)
-    archive = archive_assets(
-        plugin, {name: (plugin / "model" / name).read_bytes() for name in assets}
-    )
-    verified = run_script(plugin, "verify_package.py", archive)
+    package = package_assets(plugin, assets)
+    verified = run_script(plugin, "verify_package.py", package)
     assert verified.returncode == 0, verified.stderr
-    assert "all 5 packaged GGUFs" in verified.stdout
+    assert "all 6 packaged GGUFs" in verified.stdout
+
+    write(package / "model/extra.gguf", b"untracked")
+    rejected = run_script(plugin, "verify_package.py", package)
+    assert rejected.returncode == 1
+    assert "unexpected GGUF entries" in rejected.stderr
 
 
-@pytest.mark.parametrize("tampered", [True, False], ids=["tampered", "missing"])
-def test_v5_rejects_bad_qa_asset_in_staging_and_archive(release, tampered):
-    plugin, qa_cache, assets = release(with_qa=True)
-    if tampered:
-        assets[QA] = b"wrong qa bytes"
-        write(qa_cache, assets[QA])
-        staging_error = archive_error = "expected SHA-256"
-    else:
-        del assets[QA]
-        qa_cache.unlink()
+@pytest.mark.parametrize("key", ["qa_adapter", "event_adapter"])
+@pytest.mark.parametrize("problem", ["tampered", "missing", "missing-pin"])
+def test_stage_and_package_reject_invalid_assets(release, key, problem):
+    plugin, sources = release
+    filename, cache, _ = sources[key]
+    assets = {name: contents for name, _, contents in sources.values()}
+    if problem == "tampered":
+        assets[filename] = b"wrong bytes"
+        write(cache, assets[filename])
+        staging_error = package_error = "expected SHA-256"
+    elif problem == "missing":
+        del assets[filename]
+        cache.unlink()
         staging_error = "No such file or directory"
-        archive_error = "unexpected GGUF entries"
+        package_error = "unexpected GGUF entries"
+    else:
+        manifest = plugin / "model/freeze.json"
+        freeze = json.loads(manifest.read_text())
+        del freeze[key]
+        write(manifest, json.dumps(freeze).encode())
+        staging_error = package_error = key
+
     staged = run_script(plugin, "stage_local_assets.py")
     assert staged.returncode == 1
     assert staging_error in staged.stderr
-    assert str(qa_cache) in staged.stderr
-    assert not (plugin / "model" / QA).exists()
-    assert not (plugin / "model/model-q4_k_m.gguf").exists()
+    assert not list((plugin / "model").glob("*.gguf"))
 
-    verified = run_script(plugin, "verify_package.py", archive_assets(plugin, assets))
+    verified = run_script(plugin, "verify_package.py", package_assets(plugin, assets))
     assert verified.returncode == 1
-    assert archive_error in verified.stderr
-    assert f"model/{QA}" in verified.stderr
+    assert package_error in verified.stderr
+
+
+def test_export_writes_all_six_release_files(release):
+    plugin, sources = release
+    output = plugin / "export"
+    exported = run_script(plugin, "export_router_assets.py", output)
+    assert exported.returncode == 0, exported.stderr
+    freeze = json.loads((plugin / "model/freeze.json").read_text())
+    assert {path.name: path.read_bytes() for path in output.iterdir()} == {
+        freeze[f"{key}_filename"]: contents for key, (_, _, contents) in sources.items()
+    }

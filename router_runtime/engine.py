@@ -68,39 +68,21 @@ def _resolve_min_confidence(freeze_path, min_confidence) -> float:
     return value
 
 
-def _packaged_adapter(model_path, freeze_path, freeze, *, response=False, qa=False, event=False):
-    if freeze_path is None:
-        return None
-    freeze_path = Path(freeze_path)
-    model_path = Path(model_path)
-    # Resolve the directories, since the staged GGUF itself can be symlinked.
-    if model_path.name != MODEL_FILE or model_path.parent.resolve() != freeze_path.parent.resolve():
-        return None
-    key, expected_filename, label = (
-        ("event_adapter", EVENT_ADAPTER_FILE, "event") if event
-        else ("qa_adapter", QA_ADAPTER_FILE, "Q&A") if qa
-        else ("response_adapter", RESPONSE_ADAPTER_FILE, "response") if response
-        else ("router_adapter", ROUTER_ADAPTER_FILE, "routing")
-    )
-    digest_key = f"{key}_sha256"
-    verify_digest = response or qa or event
+def _packaged_adapter(model_dir, freeze, key, expected_filename, label):
     filename = freeze.get(key)
-    if filename is None and (not event or key not in freeze):
-        if verify_digest and digest_key in freeze:
-            raise ValueError(f"Missing filename for the packaged {label} adapter")
-        return None
+    if filename is None:
+        raise ValueError(f"Missing filename pin ({key}) for the packaged {label} adapter")
     if filename != expected_filename:
-        raise ValueError(f"Unexpected filename for the packaged {label} adapter")
-    path = freeze_path.with_name(filename)
+        raise ValueError(f"Unexpected filename for the packaged {label} adapter: {filename}")
+    path = model_dir / filename
     if not path.is_file():
         raise FileNotFoundError(f"Missing packaged {label} adapter: {path}")
-    if verify_digest:
-        if not (expected := freeze.get(digest_key)):
-            raise ValueError(f"Missing SHA-256 for the packaged {label} adapter")
-        with path.open("rb") as source:
-            digest = hashlib.file_digest(source, "sha256").hexdigest()
-        if digest != expected:
-            raise ValueError(f"{path}: expected SHA-256 {expected}, got {digest}")
+    if not (expected := freeze.get(f"{key}_sha256")):
+        raise ValueError(f"Missing SHA-256 for the packaged {label} adapter")
+    with path.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    if digest != expected:
+        raise ValueError(f"{path}: expected SHA-256 {expected}, got {digest}")
     return path
 
 
@@ -149,16 +131,34 @@ class ActionRouter:
             raise ValueError("max_open_tokens must be a positive integer")
         if self.min_neighbor_sim is not None and not -1 <= self.min_neighbor_sim <= 1:
             raise ValueError("min_neighbor_sim must be between -1 and 1 or None")
-        if adapter_path is None:
-            adapter_path = _packaged_adapter(model_path, freeze_path, freeze)
-        if response_adapter_path is None:
-            response_adapter_path = _packaged_adapter(model_path, freeze_path, freeze, response=True)
-        if qa_adapter_path is None:
-            qa_adapter_path = _packaged_adapter(model_path, freeze_path, freeze, qa=True)
-        if event_adapter_path is None:
-            event_adapter_path = _packaged_adapter(model_path, freeze_path, freeze, event=True)
+        model_path = Path(model_path)
+        model_dir = model_path.parent
+        if model_path.name == MODEL_FILE and freeze_path is not None:
+            if adapter_path is None:
+                adapter_path = _packaged_adapter(model_dir, freeze, "router_adapter", ROUTER_ADAPTER_FILE, "routing")
+            if response_adapter_path is None:
+                response_adapter_path = _packaged_adapter(
+                    model_dir, freeze, "response_adapter", RESPONSE_ADAPTER_FILE, "response",
+                )
+        if qa_adapter_path is None or event_adapter_path is None:
+            task_freeze = freeze
+            if freeze_path is None:
+                # A custom routing model can use the shipped Q&A and event assets.
+                task_dir = Path(__file__).resolve().parents[1] / "model"
+                task_freeze = json.loads((task_dir / "freeze.json").read_text(encoding="utf-8"))
+            elif model_path.name == MODEL_FILE:
+                # A copied freeze still describes the GGUFs beside the packaged base.
+                task_dir = model_dir
+            else:
+                task_dir = Path(freeze_path).parent
+            if qa_adapter_path is None:
+                qa_adapter_path = _packaged_adapter(task_dir, task_freeze, "qa_adapter", QA_ADAPTER_FILE, "Q&A")
+            if event_adapter_path is None:
+                event_adapter_path = _packaged_adapter(
+                    task_dir, task_freeze, "event_adapter", EVENT_ADAPTER_FILE, "event",
+                )
         if embedder_path is None:
-            embedder_path = encoder_dir if encoder_dir is not None else Path(model_path).parent / DEFAULT_EMBEDDER
+            embedder_path = encoder_dir if encoder_dir is not None else model_dir / DEFAULT_EMBEDDER
         if native_dir is None:
             native_dir = Path(__file__).resolve().parents[1] / "native"
         supports = load_lookup_json(lookup_path)
@@ -372,17 +372,15 @@ class ActionRouter:
             retrieval_result = self.retrieve_context(messages)
         rendered = grounded_qa_prompt(messages, [hit.section.text for hit in retrieval_result.chunks])
         with self._lock:
-            complete = self.native.qa if self.native.has_qa_adapter else self.native.complete
-            raw, prompt_tokens, output_tokens = complete(rendered, limit=limit, temperature=temperature)
+            raw, prompt_tokens, output_tokens = self.native.qa(rendered, limit=limit, temperature=temperature)
         return clean_plain_text(raw), prompt_tokens, output_tokens, retrieval_result
 
     def complete_event(
         self, messages: list[dict], *, limit: int = 192, temperature: float = 0.5,
     ) -> tuple[str, int, int]:
-        complete = self.native.event if self.native.has_event_adapter else self.native.complete
         raw, prompt_tokens, output_tokens = self._complete_fitted(
             lambda budget: event_prompt(messages, max_chars=budget),
-            limit=limit, temperature=temperature, complete=complete,
+            limit=limit, temperature=temperature, complete=self.native.event,
         )
         return clean_plain_text(raw), prompt_tokens, output_tokens
 

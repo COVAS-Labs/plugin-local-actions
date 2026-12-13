@@ -69,6 +69,7 @@ if __package__:
     )
     from .router_runtime.head import DEFAULT_MIN_CONFIDENCE
     from .router_runtime.local_chat import (
+        EVENT_REACTION_PREFIXES,
         MEMORY_CREATION_SUBSTRING,
         SYNTHETIC_PREFIXES,
         content_text as _content_text,
@@ -85,6 +86,7 @@ else:
         )
         from router_runtime.head import DEFAULT_MIN_CONFIDENCE
         from router_runtime.local_chat import (
+            EVENT_REACTION_PREFIXES,
             MEMORY_CREATION_SUBSTRING,
             SYNTHETIC_PREFIXES,
             content_text as _content_text,
@@ -104,11 +106,6 @@ FALLBACK_LLM_REASONING_EFFORTS = (
     ("medium", "Medium"),
     ("high", "High"),
     ("xhigh", "Extra high"),
-)
-LOCAL_CLOSED_QA_SETTING = (
-    "local_closed_qa",
-    "Closed Q&A — let the small model answer factual status/context questions locally using compressed context RAG (recommended when Q&A adapter is installed)",
-    False,
 )
 LOCAL_TASK_SETTINGS = (
     (
@@ -131,11 +128,15 @@ LOCAL_TASK_SETTINGS = (
         "Chat responses — let the small model respond to complex queries or chat (not recommended)",
         False,
     ),
-    LOCAL_CLOSED_QA_SETTING,
+    (
+        "local_closed_qa",
+        "Closed Q&A — let the small model answer factual status/context questions locally (recommended)",
+        True,
+    ),
     (
         "local_event_reactions",
-        "Event reactions — let the small model react in character to important in-game, external, and quest events (recommended when event adapter is installed)",
-        False,
+        "Event reactions — let the small model react in character to important in-game, external, and quest events (recommended)",
+        True,
     ),
     (
         "local_memory_creation",
@@ -188,6 +189,16 @@ def extract_latest_user_utterance(messages: list[dict]) -> str | None:
         if role == "user" and (text := _user_text(message)):
             return text
     return None
+
+
+def _has_pending_event(messages: list[dict]) -> bool:
+    for message in reversed(messages):
+        role = message.get("role")
+        if role in ("assistant", "tool"):
+            break
+        if role == "user" and _content_text(message).lstrip().startswith(EVENT_REACTION_PREFIXES):
+            return True
+    return False
 
 
 def _latest_tool_result_index(messages: list[dict]) -> int | None:
@@ -345,9 +356,8 @@ class ActionRouterLLMModel(LLMModel):
         self.local_complex_tool_calls = _bool_setting(settings, "local_complex_tool_calls", False)
         self.local_action_responses = _bool_setting(settings, "local_action_responses", True)
         self.local_chat_responses = _bool_setting(settings, "local_chat_responses", False)
-        closed_qa_key, _, closed_qa_default = LOCAL_CLOSED_QA_SETTING
-        self.local_closed_qa = _bool_setting(settings, closed_qa_key, closed_qa_default)
-        self.local_event_reactions = _bool_setting(settings, "local_event_reactions", False)
+        self.local_closed_qa = _bool_setting(settings, "local_closed_qa", True)
+        self.local_event_reactions = _bool_setting(settings, "local_event_reactions", True)
         self.local_memory_creation = _bool_setting(settings, "local_memory_creation", False)
         self.fallback_llm_enabled = _bool_setting(settings, "fallback_llm_enabled", False)
         self._router: ActionRouter | None = None
@@ -587,9 +597,9 @@ class ActionRouterLLMModel(LLMModel):
 
         utterance = extract_latest_user_utterance(messages)
 
-        # 3. Event reactions (no fresh user utterance — game/external/quest events)
+        # 3. Event reactions require a pending event and no fresh user utterance.
         if not utterance:
-            if self.local_event_reactions:
+            if self.local_event_reactions and _has_pending_event(messages):
                 return self._run_local_text("event", messages, started_at)
             return self._fallback_or_dismiss(messages, tools, tool_choice)
 
@@ -697,11 +707,6 @@ class ActionRouterPlugin(PluginBase):
         runtime_fields: list[SettingsElement] = []
         model_dir = PLUGIN_DIR / "model"
         model_files = _discover_model_files(model_dir)
-        try:
-            freeze = json.loads((model_dir / "freeze.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            freeze = {}
-        show_closed_qa = isinstance(freeze, dict) and freeze.get("triage_mode") == "v5"
         if len(model_files) > 1:
             runtime_fields.append(
                 _select_setting("model_file", "Model file", MODEL_FILE, [
@@ -741,7 +746,6 @@ class ActionRouterPlugin(PluginBase):
                     readonly=False, placeholder=None, default_value=default,
                 )
                 for key, label, default in LOCAL_TASK_SETTINGS
-                if show_closed_qa or key != LOCAL_CLOSED_QA_SETTING[0]
             ]),
             SettingsGrid(key="fallback_llm", label="Fallback LLM (OpenAI-compatible)", fields=[
                 ToggleSetting(

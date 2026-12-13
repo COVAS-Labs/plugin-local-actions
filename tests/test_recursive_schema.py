@@ -21,9 +21,15 @@ def native():
         from router_runtime.native import NativeBridge
 
         model = ROOT / "model/model-q4_k_m.gguf"
-        if not model.is_file() or not any((ROOT / "native").glob("*router_bridge*")):
+        adapters = {
+            "adapter_path": model.with_name("router-adapter.gguf"),
+            "response_adapter_path": model.with_name("response-adapter.gguf"),
+            "qa_adapter_path": model.with_name("qa-adapter.gguf"),
+            "event_adapter_path": model.with_name("event-adapter.gguf"),
+        }
+        if not all(path.is_file() for path in (model, *adapters.values())) or not any((ROOT / "native").glob("*router_bridge*")):
             pytest.skip("Staged Qwen and native bridge required")
-        bridge = NativeBridge(model, ROOT / "native", threads=2, n_gpu_layers=0, device="cpu")
+        bridge = NativeBridge(model, ROOT / "native", threads=2, n_gpu_layers=0, device="cpu", **adapters)
         try:
             yield bridge
         finally:

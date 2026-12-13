@@ -48,38 +48,30 @@ def main():
     parser.add_argument("--response-adapter", type=Path,
                         help="Stage the response adapter from this local file")
     parser.add_argument("--qa-adapter", type=Path,
-                        help="Stage the Q&A adapter from this local file when pinned in the manifest")
+                        help="Stage the Q&A adapter from this local file")
     parser.add_argument("--event-adapter", type=Path,
-                        help="Stage the event adapter from this local file when pinned in the manifest")
+                        help="Stage the event adapter from this local file")
     args = parser.parse_args()
     model = PLUGIN / "model"
     freeze = json.loads((model / "freeze.json").read_text(encoding="utf-8"))
-    router_source = model / freeze["router_adapter"]
-    if not router_source.is_file():
-        router_source = (
-            ROUTER_V5_CACHE if freeze.get("triage_mode") == "v5"
-            else CACHE / "qwen35-v4-universal/adapter-f16.gguf"
-        )
-    response_source = args.response_adapter or model / freeze["response_adapter"]
-    if args.response_adapter is None and not response_source.is_file():
-        response_source = RESPONSE_CACHE
-    sources = [
-        (CACHE / "qwen35-router/pretrained-q4_k_m.gguf", "model-q4_k_m.gguf",
-         "model", args.download_qwen),
-        (router_source, freeze["router_adapter"], "router_adapter", args.download_qwen),
-        (response_source, freeze["response_adapter"],
-         "response_adapter", args.download_qwen and args.response_adapter is None),
-        (CACHE / "models/granite-97m-multilingual-r2-gguf" / freeze["embedder_filename"],
-         freeze["embedder"], "embedder", args.download_embedder),
-    ]
-    for key, explicit_path, cache in (("qa_adapter", args.qa_adapter, QA_CACHE),
-                                      ("event_adapter", args.event_adapter, EVENT_CACHE)):
-        if key in freeze:
-            source = explicit_path or model / freeze[key]
+    try:
+        sources = [
+            (CACHE / "qwen35-router/pretrained-q4_k_m.gguf", "model-q4_k_m.gguf",
+             "model", args.download_qwen),
+            (CACHE / "models/granite-97m-multilingual-r2-gguf" / freeze["embedder_filename"],
+             freeze["embedder"], "embedder", args.download_embedder),
+        ]
+        for key, explicit_path, cache in (
+            ("router_adapter", None, ROUTER_V5_CACHE),
+            ("response_adapter", args.response_adapter, RESPONSE_CACHE),
+            ("qa_adapter", args.qa_adapter, QA_CACHE),
+            ("event_adapter", args.event_adapter, EVENT_CACHE),
+        ):
+            destination = freeze[key]
+            source = explicit_path or model / destination
             if explicit_path is None and not source.is_file():
                 source = cache
-            sources.append((source, freeze[key], key, args.download_qwen and explicit_path is None))
-    try:
+            sources.append((source, destination, key, args.download_qwen and explicit_path is None))
         staged = []
         for source, destination, key, download in sources:
             if download and not source.is_file():

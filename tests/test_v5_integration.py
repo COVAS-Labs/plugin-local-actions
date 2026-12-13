@@ -172,11 +172,10 @@ def test_v4_keeps_confident_non_call_chat(make_model):
     fallback.generate.assert_not_called()
 
 
-def test_v5_settings_offer_closed_qa_and_hide_adapter_from_model_choices(entrypoint, monkeypatch, tmp_path):
+def test_settings_offer_closed_qa_and_hide_adapter_from_model_choices(entrypoint, monkeypatch, tmp_path):
     monkeypatch.setattr(entrypoint, "PLUGIN_DIR", tmp_path)
     model_dir = tmp_path / "model"
     model_dir.mkdir()
-    (model_dir / "freeze.json").write_text('{"triage_mode": "v5"}', encoding="utf-8")
     (model_dir / entrypoint.MODEL_FILE).touch()
     (model_dir / entrypoint.QA_ADAPTER_FILE).touch()
     assert entrypoint._discover_model_files(model_dir) == [entrypoint.MODEL_FILE]
@@ -184,7 +183,7 @@ def test_v5_settings_offer_closed_qa_and_hide_adapter_from_model_choices(entrypo
     plugin = entrypoint.ActionRouterPlugin(manifest)
     grid = next(grid for grid in plugin.model_providers[0]["settings_config"] if grid["key"] == "local_tasks")
     assert [(field["key"], field["default_value"]) for field in grid["fields"]
-            if field["key"] == "local_closed_qa"] == [("local_closed_qa", False)]
+            if field["key"] == "local_closed_qa"] == [("local_closed_qa", True)]
 
 
 @pytest.mark.parametrize("empty_context", [False, True])
@@ -213,63 +212,80 @@ def test_grounded_prompt_budget_keeps_complete_passages_and_question(engine):
     assert rendition == expected
 
 
-def test_packaged_qa_adapter_requires_a_pinned_digest(engine, tmp_path):
-    model_path = tmp_path / engine.MODEL_FILE
-    freeze_path = tmp_path / "freeze.json"
-    adapter = tmp_path / engine.QA_ADAPTER_FILE
-    def select(freeze):
-        return engine._packaged_adapter(model_path, freeze_path, freeze, qa=True)
-
-    assert select({}) is None
-
-    adapter.write_bytes(b"Q&A adapter")
-    freeze = {"qa_adapter": adapter.name, "qa_adapter_sha256": hashlib.sha256(adapter.read_bytes()).hexdigest()}
-    assert select(freeze) == adapter
-    with pytest.raises(ValueError, match="Missing filename"):
-        select({"qa_adapter_sha256": freeze["qa_adapter_sha256"]})
-    with pytest.raises(ValueError, match="Unexpected filename"):
-        select({**freeze, "qa_adapter": "alternate.gguf"})
-    with pytest.raises(ValueError, match="Missing SHA-256"):
-        select({"qa_adapter": adapter.name})
-    adapter.write_bytes(b"tampered adapter")
-    with pytest.raises(ValueError, match="expected SHA-256"):
-        select(freeze)
-    adapter.unlink()
-    with pytest.raises(FileNotFoundError, match="Missing packaged Q&A adapter"):
-        select(freeze)
+def write_model_freeze(engine, model_dir, freeze_path):
+    pins = {"triage_mode": "v5"}
+    for key, filename in (
+        ("router_adapter", engine.ROUTER_ADAPTER_FILE),
+        ("response_adapter", engine.RESPONSE_ADAPTER_FILE),
+        ("qa_adapter", engine.QA_ADAPTER_FILE),
+        ("event_adapter", engine.EVENT_ADAPTER_FILE),
+    ):
+        weights = filename.encode()
+        (model_dir / filename).write_bytes(weights)
+        pins[key] = filename
+        pins[f"{key}_sha256"] = hashlib.sha256(weights).hexdigest()
+    freeze_path.write_text(json.dumps(pins), encoding="utf-8")
+    return pins
 
 
-@pytest.mark.parametrize("with_adapter", [False, True])
-def test_engine_shares_encoder_reuses_retrieval_and_selects_completion(engine, monkeypatch, tmp_path, with_adapter):
+@pytest.mark.parametrize(("key", "label"), [
+    ("router_adapter", "routing"), ("response_adapter", "response"),
+    ("qa_adapter", "Q&A"), ("event_adapter", "event"),
+])
+@pytest.mark.parametrize(("problem", "error", "match"), [
+    ("missing pin", ValueError, "Missing filename pin"),
+    ("null pin", ValueError, "Missing filename pin"),
+    ("wrong filename", ValueError, "Unexpected filename"),
+    ("missing digest", ValueError, "Missing SHA-256"),
+    ("missing file", FileNotFoundError, "Missing packaged"),
+    ("tampered file", ValueError, "expected SHA-256"),
+])
+def test_router_construction_requires_pinned_adapters(engine, tmp_path, key, label, problem, error, match):
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    freeze = tmp_path / "freeze.json"
+    pins = write_model_freeze(engine, model_dir, freeze)
+    adapter = model_dir / pins[key]
+    if problem == "missing pin":
+        del pins[key]
+    elif problem == "null pin":
+        pins[key] = None
+    elif problem == "wrong filename":
+        pins[key] = "alternate.gguf"
+    elif problem == "missing digest":
+        del pins[f"{key}_sha256"]
+    elif problem == "missing file":
+        adapter.unlink()
+    elif problem == "tampered file":
+        adapter.write_bytes(b"tampered adapter")
+    freeze.write_text(json.dumps(pins), encoding="utf-8")
+
+    with pytest.raises(error, match=match) as exc:
+        engine.ActionRouter(model_dir / engine.MODEL_FILE, tmp_path / "lookup.json", freeze_path=freeze)
+    assert label in str(exc.value) or adapter.name in str(exc.value)
+
+
+def test_engine_shares_encoder_reuses_retrieval_and_uses_qa_adapter(engine, monkeypatch, tmp_path):
     from router_runtime.context_rag import ContextSection, RetrievedChunk
 
     encoder = Mock()
     encoder.encode.side_effect = lambda texts: np.ones((len(texts), 2), dtype=np.float32)
-    native = Mock(has_qa_adapter=with_adapter, _has_token_logprobs=True, position=50)
+    native = Mock(_has_token_logprobs=True, position=50)
     native.tokens.return_value = [1]
-    native.qa.return_value = native.complete.return_value = ("<think>reasoning</think>We are in Sol.<|im_end|>", 80, 7)
+    native.qa.return_value = ("<think>reasoning</think>We are in Sol.<|im_end|>", 80, 7)
     bridge = Mock(return_value=native)
     monkeypatch.setattr(engine, "load_encoder", Mock(return_value=encoder))
     monkeypatch.setattr(engine, "NativeBridge", bridge)
     lookup = tmp_path / "lookup.json"
     lookup.write_text("[]", encoding="utf-8")
     freeze = tmp_path / "freeze.json"
-    pins = {}
-    adapter = None
-    if with_adapter:
-        adapter = tmp_path / engine.QA_ADAPTER_FILE
-        adapter.write_bytes(b"mock weights")
-        pins = {
-            "triage_mode": "v5", "qa_adapter": adapter.name,
-            "qa_adapter_sha256": hashlib.sha256(adapter.read_bytes()).hexdigest(),
-        }
-    freeze.write_text(json.dumps(pins), encoding="utf-8")
+    write_model_freeze(engine, tmp_path, freeze)
     router = engine.ActionRouter(
         tmp_path / engine.MODEL_FILE, lookup, freeze_path=freeze, device="cpu", n_gpu_layers=0,
     )
     try:
-        assert bridge.call_args.kwargs["qa_adapter_path"] == adapter
-        assert router.triage_mode == ("v5" if with_adapter else "v4")
+        assert bridge.call_args.kwargs["qa_adapter_path"] == tmp_path / engine.QA_ADAPTER_FILE
+        assert router.triage_mode == "v5"
         assert router.context_retriever.encoder is router.retriever.encoder is encoder
         assert (router.context_retriever.mode, router.context_retriever.top_k) == ("hybrid", 5)
         chunk = RetrievedChunk(ContextSection("status:Location", PASSAGE, "user"), 0.9, 0.9)
@@ -280,30 +296,24 @@ def test_engine_shares_encoder_reuses_retrieval_and_selects_completion(engine, m
         assert router.answer_context_qa(MESSAGES, retrieval) == ("We are in Sol.", 80, 7, retrieval)
         router.context_retriever.retrieve.assert_called_once_with(MESSAGES)
         expected_prompt = engine.grounded_qa_prompt(MESSAGES, [PASSAGE])
-        selected = native.qa if with_adapter else native.complete
-        unselected = native.complete if with_adapter else native.qa
-        selected.assert_called_once_with(expected_prompt, limit=192, temperature=0.3)
-        unselected.assert_not_called()
+        native.qa.assert_called_once_with(expected_prompt, limit=192, temperature=0.3)
+        native.complete.assert_not_called()
 
         assert router.answer_context_qa(MESSAGES, limit=25, temperature=0.1)[3] is retrieval
         assert router.context_retriever.retrieve.call_count == 2
-        selected.assert_called_with(expected_prompt, limit=25, temperature=0.1)
+        native.qa.assert_called_with(expected_prompt, limit=25, temperature=0.1)
 
         event = {"role": "user", "content": "[Game Event, now] Dropped from supercruise."}
         assert router.retrieve_context([*MESSAGES, event]) is retrieval
         router.context_retriever.retrieve.assert_called_with([*MESSAGES[:-1], event, MESSAGES[-1]])
 
-        if with_adapter:
-            native.token_logprobs.return_value = [-7.0, -0.02, -7.0, -7.0, -7.0]
-            native.generate.return_value = SimpleNamespace(completion="ACTION", ids=[1], samples=[], aborted="token0_action")
-        else:
-            native.token_logprobs.return_value = [-7.0, -0.02]
-            native.generate.return_value = SimpleNamespace(completion="FALLBACK", ids=[1], samples=[], aborted="token0_fallback")
+        native.token_logprobs.return_value = [-7.0, -0.02, -7.0, -7.0, -7.0]
+        native.generate.return_value = SimpleNamespace(completion="ACTION", ids=[1], samples=[], aborted="token0_action")
         decision = router.predict(TOOLS, "Close the map.")
         assert decision.kind == "fallback"
-        assert decision.triage_class == ("action" if with_adapter else "uncertain")
-        assert decision.confident_call is with_adapter and decision.confident_tool is None
-        assert native.token_logprobs.call_args.args == ([1] * (5 if with_adapter else 2),)
+        assert decision.triage_class == "action"
+        assert decision.confident_call and decision.confident_tool is None
+        assert native.token_logprobs.call_args.args == ([1] * 5,)
         assert native.compile.call_args.kwargs == {"triage_mode": router.triage_mode}
     finally:
         router.close()

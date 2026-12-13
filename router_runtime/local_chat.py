@@ -8,14 +8,13 @@ from typing import Any
 
 MEMORY_CREATION_SUBSTRING = "long-term memory storage"
 
-SYNTHETIC_PREFIXES = (
-    "[Game Event,",
+EVENT_REACTION_PREFIXES = (
     "[IMPORTANT Game Event,",
     "[External Event,",
-    "[Ship logbook,",
     "[Quest dialog]",
     "[Quest sound]",
 )
+SYNTHETIC_PREFIXES = ("[Game Event,", "[Ship logbook,", *EVENT_REACTION_PREFIXES)
 
 QA_SYSTEM_INSTRUCTION = (
     "Answer the commander's question using ONLY the provided context passages below. "

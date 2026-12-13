@@ -1,6 +1,5 @@
 """Plugin and runtime tests, including a smoke test with staged native assets."""
 
-import hashlib
 import importlib.util
 import json
 import os
@@ -144,7 +143,8 @@ def test_device_and_model_settings(entrypoint, monkeypatch, tmp_path):
         "local_complex_tool_calls": False,
         "local_action_responses": True,
         "local_chat_responses": False,
-        "local_event_reactions": False,
+        "local_closed_qa": True,
+        "local_event_reactions": True,
         "local_memory_creation": False,
         "fallback_llm_enabled": False,
         "fallback_llm_base_url": "https://api.openai.com/v1",
@@ -250,7 +250,9 @@ def test_generated_router_outcomes(model_and_router, kind, decision):
     ([USER], TOOLS, "none"),
     ([USER, TOOL_RESULT, {"role": "assistant", "content": "Done"}], TOOLS, None),
     ([USER, {"role": "assistant", "content": "Done"}], TOOLS, None),
-    ([{"role": "user", "content": "[Quest dialog] Close the map"}], TOOLS, None),
+    ([{"role": "user", "content": "[Game Event, now] Low fuel warning."}], TOOLS, None),
+    ([{"role": "user", "content": "[IMPORTANT Game Event, now] Low fuel warning."},
+      {"role": "assistant", "content": "Low fuel, Commander."}], TOOLS, None),
 ])
 def test_dismissed_without_loading_router_when_category_disabled(model_and_router, messages, tools, choice):
     from lib.Models import LLMError
@@ -405,50 +407,7 @@ def test_action_response_raises_llm_error_when_generation_fails_without_fallback
     router.predict.assert_not_called()
 
 
-@pytest.mark.parametrize(("model_file", "freeze", "adapter_exists", "uses_adapter"), [
-    ("model-q4_k_m.gguf", {"router_adapter": "router-adapter.gguf"}, True, True),
-    ("model-q4_k_m.gguf", {"router_adapter": "router-adapter.gguf"}, False, None),
-    ("model-q4_k_m.gguf", {}, True, False),
-    ("alternate.gguf", {"router_adapter": "router-adapter.gguf"}, True, False),
-])
-def test_runtime_adapter_only_loaded_with_paired_base(tmp_path, model_file, freeze, adapter_exists, uses_adapter):
-    from router_runtime.engine import _packaged_adapter
-
-    freeze_path = tmp_path / "freeze.json"
-    freeze_path.write_text(json.dumps(freeze), encoding="utf-8")
-    adapter = tmp_path / "router-adapter.gguf"
-    if adapter_exists:
-        adapter.touch()
-    model_path = tmp_path / model_file
-    if uses_adapter is None:
-        with pytest.raises(FileNotFoundError, match="routing adapter"):
-            _packaged_adapter(model_path, freeze_path, freeze)
-    else:
-        assert _packaged_adapter(model_path, freeze_path, freeze) == (adapter if uses_adapter else None)
-
-
-def test_packaged_response_adapter_is_paired_and_verified(tmp_path):
-    from router_runtime.engine import _packaged_adapter
-
-    adapter = tmp_path / "response-adapter.gguf"
-    expected_bytes = b"response adapter"
-    freeze_path = tmp_path / "freeze.json"
-    freeze = {
-        "response_adapter": adapter.name,
-        "response_adapter_sha256": hashlib.sha256(expected_bytes).hexdigest(),
-    }
-    base = tmp_path / "model-q4_k_m.gguf"
-    assert _packaged_adapter(tmp_path / "alternate.gguf", freeze_path, freeze, response=True) is None
-    with pytest.raises(FileNotFoundError, match="Missing packaged response adapter"):
-        _packaged_adapter(base, freeze_path, freeze, response=True)
-    adapter.write_bytes(b"corrupt adapter")
-    with pytest.raises(ValueError, match="expected SHA-256"):
-        _packaged_adapter(base, freeze_path, freeze, response=True)
-    adapter.write_bytes(expected_bytes)
-    assert _packaged_adapter(base, freeze_path, freeze, response=True) == adapter
-
-
-@pytest.mark.parametrize("configured_file", ["router-adapter.gguf", "response-adapter.gguf"])
+@pytest.mark.parametrize("configured_file", ["router-adapter.gguf", "response-adapter.gguf", "qa-adapter.gguf", "event-adapter.gguf"])
 def test_adapter_files_cannot_be_selected_as_the_base_model(entrypoint, monkeypatch, tmp_path, configured_file):
     model_dir = tmp_path / "model"
     model_dir.mkdir()
@@ -815,7 +774,13 @@ def test_router_owns_native_embedder_after_retriever_replacement(monkeypatch, tm
     lookup = tmp_path / "lookup.json"
     lookup.write_text(json.dumps([{"utterance": "café", "decision": None}]), encoding="utf-8")
 
-    router = engine.ActionRouter(tmp_path / "qwen.gguf", lookup, native_dir=tmp_path, device="vulkan")
+    from test_v5_integration import write_model_freeze
+
+    freeze = tmp_path / "freeze.json"
+    write_model_freeze(engine, tmp_path, freeze)
+    router = engine.ActionRouter(
+        tmp_path / engine.MODEL_FILE, lookup, freeze_path=freeze, native_dir=tmp_path, device="vulkan",
+    )
     try:
         assert router.retriever.encoder is router.encoder
         assert library.embedder_open.call_args.args[2:] == (4, 0, b"cpu", 512, 0)

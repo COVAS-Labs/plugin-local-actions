@@ -2,15 +2,10 @@ $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
     $files = @('cn-plugin-action-router.py', 'manifest.json', '__init__.py', 'lookup.json', 'requirements.txt')
-    $modelFiles = @('model/freeze.json', 'model/model-q4_k_m.gguf', 'model/router-adapter.gguf',
-        'model/response-adapter.gguf', 'model/granite-embedding-97m-q8_0.gguf')
     $freeze = Get-Content -LiteralPath 'model/freeze.json' -Raw -Encoding UTF8 | ConvertFrom-Json
-    foreach ($key in @('qa_adapter', 'event_adapter')) {
-        $property = $freeze.PSObject.Properties[$key]
-        if ($null -ne $property) {
-            $modelFiles += "model/$($property.Value)"
-        }
-    }
+    $modelFiles = @('model/freeze.json', 'model/model-q4_k_m.gguf', "model/$($freeze.router_adapter)",
+        "model/$($freeze.response_adapter)", "model/$($freeze.qa_adapter)", "model/$($freeze.event_adapter)",
+        "model/$($freeze.embedder)")
     foreach ($file in ($files + $modelFiles)) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing file: $file" }
     }
@@ -49,40 +44,30 @@ try {
         if (-not (Test-Path -LiteralPath $directory -PathType Container)) { throw "Missing directory: $directory" }
     }
 
-    New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
-    $archivePath = Join-Path $PWD 'dist/cn-plugin-action-router.zip'
-    if (Test-Path -LiteralPath $archivePath) {
-        Remove-Item -LiteralPath $archivePath -Force
+    $packagePath = Join-Path $PWD 'dist/cn-plugin-action-router'
+    if (Test-Path -LiteralPath $packagePath) {
+        Remove-Item -LiteralPath $packagePath -Recurse -Force
     }
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $archive = [System.IO.Compression.ZipFile]::Open($archivePath, [System.IO.Compression.ZipArchiveMode]::Create)
     try {
+        New-Item -ItemType Directory -Force -Path $packagePath | Out-Null
         $runtimeFiles = Get-ChildItem -LiteralPath $directories -File -Recurse |
             Where-Object { $_.Extension -ne '.pyc' -and $_.FullName -notmatch '[\\/](?:__pycache__|\.pytest_cache|\.cache)[\\/]' }
         $entries = $files + $modelFiles + @($runtimeFiles | ForEach-Object {
-            [System.IO.Path]::GetRelativePath($PWD.Path, $_.FullName).Replace('\', '/')
+            [System.IO.Path]::GetRelativePath($PWD.Path, $_.FullName)
         })
         foreach ($file in $entries) {
-            $compression = if ($file.EndsWith('.gguf')) {
-                [System.IO.Compression.CompressionLevel]::NoCompression
-            } else {
-                [System.IO.Compression.CompressionLevel]::Fastest
-            }
-            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                $archive, (Join-Path $PWD $file), $file, $compression
-            ) | Out-Null
+            $destination = Join-Path $packagePath $file
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+            Copy-Item -LiteralPath $file -Destination $destination
         }
-    }
-    finally {
-        $archive.Dispose()
-    }
 
-    try {
-        & python scripts/verify_package.py $archivePath
+        & python scripts/verify_package.py $packagePath
         if ($LASTEXITCODE -ne 0) { throw "Package verification failed ($LASTEXITCODE)" }
     }
     catch {
-        Remove-Item -LiteralPath $archivePath -Force
+        if (Test-Path -LiteralPath $packagePath) {
+            Remove-Item -LiteralPath $packagePath -Recurse -Force
+        }
         throw
     }
 }
